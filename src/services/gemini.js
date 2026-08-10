@@ -6,25 +6,28 @@ import { TYPES, CATEGORIES } from '../constants';
 //
 // Existem dois modos de funcionamento, controlados pela variável VITE_AI_MODE:
 //
-//   'direct' (padrão)  → chama a API do Google direto do navegador usando
-//                        VITE_GEMINI_API_KEY. Funciona no plano gratuito do Firebase.
-//                        A chave fica visível no código publicado, por isso ela PRECISA
-//                        estar restrita por domínio e com cota diária. Veja SEGURANCA.md.
+//   'proxy'  (padrão, SEGURO)  → chama a Cloud Function 'callGemini'. A chave fica
+//                                guardada no Secret Manager do Google e nunca chega
+//                                ao navegador. A função também confere, no servidor,
+//                                se o usuário está autenticado e na allowlist.
 //
-//   'proxy'  (futuro)  → chama a Cloud Function 'callGemini', que guarda a chave no
-//                        servidor. É a opção mais segura, mas exige o plano Blaze do
-//                        Firebase. O código já está pronto em functions/ para quando
-//                        fizer sentido migrar.
+//   'direct' (só desenvolvimento) → chama a API do Google direto do navegador usando
+//                                VITE_GEMINI_API_KEY. Prático para testar sem publicar
+//                                a função, mas a chave fica visível no site.
+//                                NUNCA publique o site neste modo.
 //
-const AI_MODE = import.meta.env.VITE_AI_MODE || 'direct';
+const AI_MODE = import.meta.env.VITE_AI_MODE || 'proxy';
 const localApiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
 
 // Modelos em ordem de preferência: se um for descontinuado (404), tenta o seguinte
 const MODELS = ['gemini-3.5-flash', 'gemini-flash-latest', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite'];
 const geminiUrl = (model) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${localApiKey}`;
 
-if (AI_MODE === 'direct' && import.meta.env.PROD && !localApiKey) {
-  console.warn('[FinControl] VITE_GEMINI_API_KEY não definida: os recursos de IA ficarão indisponíveis.');
+if (AI_MODE === 'direct' && import.meta.env.PROD) {
+  console.warn(
+    '[FinControl] A IA está em modo "direct" numa build de produção: a chave da API fica ' +
+    'exposta a quem abrir o site. Use VITE_AI_MODE=proxy para publicar.'
+  );
 }
 
 const fetchWithRetry = async (url, options, maxRetries = 4) => {

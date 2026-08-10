@@ -1,95 +1,70 @@
-# Segurança — chave da API de IA
+# Segurança — resumo técnico
 
-## O problema
+> 👉 **Se você quer o passo a passo para executar, abra
+> [PASSO-A-PASSO-SEGURANCA.md](./PASSO-A-PASSO-SEGURANCA.md).**
+> Este arquivo é a referência técnica do que foi feito e por quê.
 
-A chave da API do Gemini estava escrita dentro de `src/services/gemini.js`. Como esse
-código roda no navegador, a chave ia junto com o site publicado — qualquer pessoa que
-abrisse o site conseguia extraí-la e gastar a sua cota.
+## O problema encontrado
 
-A chave foi removida do código. Agora ela vem de um arquivo `.env` que **não é
-versionado**. Mas isso resolve apenas metade do problema: no modo `direct`, a chave
-ainda vai para o navegador na hora do build.
+A chave da API do Gemini estava escrita em `src/services/gemini.js`. Como o código roda
+no navegador, a chave era distribuída junto com o bundle publicado em `dist/` — qualquer
+visitante conseguia extraí-la e consumir a cota do projeto.
 
-Como você está no plano gratuito, a solução prática é **restringir a chave** para que,
-mesmo visível, ela não sirva para mais ninguém.
+**A chave antiga (`AQ.Ab8RN6...`) deve ser considerada comprometida e precisa ser
+revogada**, mesmo já tendo sido removida do código.
 
----
+## A solução adotada
 
-## O que fazer agora (30 minutos, custo zero)
-
-### 1. Revogar a chave antiga
-
-A chave que estava no código já foi publicada. Considere-a comprometida.
-
-1. Abra <https://aistudio.google.com/apikey>
-2. Exclua a chave antiga (a que começa com `AQ.Ab8RN6...`)
-3. Crie uma chave nova
-
-### 2. Restringir a chave nova por domínio
-
-No Console do Google Cloud → **APIs e Serviços → Credenciais** → clique na chave nova:
-
-- **Restrições de aplicativo** → escolha *Sites* (HTTP referrers)
-- Adicione apenas os seus domínios, por exemplo:
-  - `https://meu-fincontrol.web.app/*`
-  - `https://meu-fincontrol.firebaseapp.com/*`
-  - `http://localhost:5173/*` (para desenvolvimento)
-- **Restrições de API** → marque somente *Generative Language API*
-
-Com isso, a chave copiada do seu site não funciona a partir de outro domínio.
-
-### 3. Definir uma cota diária
-
-Ainda no Console → **APIs e Serviços → Generative Language API → Cotas**.
-Defina um teto diário de requisições compatível com o seu uso.
-Assim, mesmo num cenário ruim, o prejuízo é limitado.
-
-### 4. Criar o arquivo `.env`
-
-Na raiz do projeto:
+A chamada à IA passou a ser intermediada por uma Cloud Function (`functions/index.js`).
+A chave fica no Secret Manager do Google e nunca chega ao navegador.
 
 ```
-VITE_AI_MODE=direct
-VITE_GEMINI_API_KEY=sua_chave_nova_aqui
+Navegador  →  Cloud Function (guarda a chave)  →  API do Gemini
 ```
 
-Depois rode `npm run build` normalmente.
+### Camadas de proteção da função
 
----
+| Camada | Implementação |
+|---|---|
+| Autenticação | `onCall` rejeita requisições sem usuário logado |
+| Autorização | Confere a `allowlist` no servidor, não só no cliente |
+| Limite por usuário | 100 chamadas/dia, contadas em transação no Firestore |
+| Teto de concorrência | `maxInstances: 5` |
+| Sem custo ocioso | `minInstances: 0`, `memory: '256MiB'` |
+| Tamanho do payload | Máximo de ~1 MB por requisição |
 
-## Limitação honesta desta abordagem
+O contador fica na coleção `aiUsage`, bloqueada no `firestore.rules` para acesso via
+cliente — só o Admin SDK escreve nela, o que impede o usuário de zerar o próprio limite.
 
-A restrição por domínio é o padrão da indústria para chaves de front-end, mas não é
-infalível: o cabeçalho `Referer` pode ser falsificado por alguém determinado. Para uso
-pessoal e fase de validação, combinado com a cota diária, o risco é aceitável.
+## Os dois modos do cliente
 
-## Quando migrar para a solução definitiva
+`src/services/gemini.js` respeita a variável `VITE_AI_MODE`:
 
-Quando o app tiver clientes pagantes ou volume relevante de uso, vale mover a chamada
-da IA para o servidor. **O código já está pronto** em `functions/` — basta ativar o
-plano Blaze do Firebase, rodar o deploy e trocar o `.env` para `VITE_AI_MODE=proxy`.
-Nenhuma alteração no restante do app é necessária.
+- **`proxy`** (padrão) — chama a Cloud Function. Único modo aceitável em produção.
+- **`direct`** — chama a API do Google direto do navegador, usando `VITE_GEMINI_API_KEY`.
+  Útil para desenvolvimento local sem depender do deploy. Emite aviso no console se for
+  usado numa build de produção.
 
-> O plano Blaze é pré-pago mas mantém a cota gratuita: para uso pessoal, a fatura
-> costuma ficar em R$ 0. A função já vem limitada a 5 instâncias para evitar sustos.
+Trocar entre os modos não exige nenhuma alteração no restante do aplicativo.
 
-### Alternativa gratuita, se preferir não usar o Blaze
+## Sobre a chave do Firebase em `src/firebase.js`
 
-Um Cloudflare Worker no plano gratuito (100 mil requisições por dia) pode fazer o mesmo
-papel de proxy sem custo. Exige manter uma segunda plataforma, mas é uma opção real.
+Não é uma vulnerabilidade. A `apiKey` do Firebase é pública por design — identifica o
+projeto, não concede acesso. A proteção real vem de `firestore.rules`, que exige usuário
+autenticado, presente na `allowlist`, e acessando apenas o próprio `userId`.
 
----
+## Outros ajustes feitos
 
-## Outros pontos já resolvidos
+- **Git inicializado** — o primeiro commit preserva o estado original do projeto.
+- **`.gitignore`** — passa a ignorar `.env`, `.env.*` e `functions/node_modules`.
+- **`firebase.json`** criado — configura hosting, functions e regras do Firestore.
+- **`src/App.jsx.original-backup` removido** — 1053 linhas mortas, preservadas no
+  histórico do Git caso precise consultar.
 
-- **Git inicializado**: o projeto agora tem histórico. Qualquer erro futuro é reversível.
-- **`.gitignore` atualizado**: `.env` e `functions/node_modules` nunca serão versionados.
-- **`App.jsx.original-backup` removido**: 1053 linhas mortas em `src/`, preservadas no
-  primeiro commit caso precise consultar.
+## Verificações executadas
 
-## Sobre a chave do Firebase (`src/firebase.js`)
-
-Essa **não** é um problema. A `apiKey` do Firebase é pública por design — ela apenas
-identifica o projeto. Quem protege os seus dados são as regras do Firestore em
-`firestore.rules`, que hoje exigem usuário autenticado, presente na `allowlist` e
-acessando apenas o próprio `userId`. Está correto.
+- `npm run build` — sucesso
+- `npx eslint src` — sem erros
+- Busca pela chave antiga no `dist/` gerado — **0 ocorrências**
+- `functions/index.js` carrega e exporta `callGemini` corretamente
+  (firebase-functions 6.6.0, firebase-admin 13.10.0)

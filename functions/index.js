@@ -20,6 +20,9 @@ const MODELS = [
 const geminiUrl = (model, key) =>
   `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`;
 
+// Máximo de chamadas à IA por usuário, por dia
+const LIMITE_DIARIO_POR_USUARIO = 100;
+
 // Confere se o e-mail do usuário está na coleção 'allowlist' (mesma regra do app)
 async function isAllowed(email) {
   if (!email) return false;
@@ -27,13 +30,45 @@ async function isAllowed(email) {
   return snap.exists;
 }
 
+// Conta as chamadas do dia e bloqueia ao passar do limite.
+// Roda dentro de uma transação para funcionar mesmo com chamadas simultâneas.
+async function checkAndCountUsage(uid) {
+  const hoje = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+  const ref = getFirestore().doc(`aiUsage/${uid}_${hoje}`);
+
+  await getFirestore().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const usado = snap.exists ? (snap.data().count || 0) : 0;
+
+    if (usado >= LIMITE_DIARIO_POR_USUARIO) {
+      throw new HttpsError(
+        'resource-exhausted',
+        `Você atingiu o limite de ${LIMITE_DIARIO_POR_USUARIO} usos da IA por dia. Tente novamente amanhã.`
+      );
+    }
+
+    tx.set(ref, {
+      uid,
+      dia: hoje,
+      count: usado + 1,
+      // Campo para uma regra de expiração automática (TTL) no Firestore, se quiser ativar
+      expiraEm: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
+    }, { merge: true });
+  });
+}
+
 exports.callGemini = onCall(
   {
     region: 'southamerica-east1',
     secrets: [GEMINI_API_KEY],
     cors: true,
-    // Evita surpresas na fatura caso alguém tente abusar do endpoint
+    // --- Travas de custo ---
+    // maxInstances: teto de execuções simultâneas, mesmo sob abuso
     maxInstances: 5,
+    // minInstances 0: nada fica "ligado" parado, então sem custo ocioso
+    minInstances: 0,
+    // memória mínima: esta função só encaminha texto, não precisa de mais
+    memory: '256MiB',
     timeoutSeconds: 120
   },
   async (request) => {
@@ -45,6 +80,9 @@ exports.callGemini = onCall(
     if (!(await isAllowed(email))) {
       throw new HttpsError('permission-denied', 'Este e-mail não está autorizado a usar o aplicativo.');
     }
+
+    // 1b. Limite diário por usuário — trava final contra consumo inesperado
+    await checkAndCountUsage(request.auth.uid);
 
     // 2. Validação básica do payload
     const payload = request.data?.payload;
