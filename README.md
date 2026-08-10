@@ -1,16 +1,52 @@
-# React + Vite
+# FinControl
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Aplicativo de controle financeiro pessoal: lançamentos, cartões de crédito com
+cálculo automático de fatura, orçamentos por categoria e importação por planilha.
 
-Currently, two official plugins are available:
+> 👉 **Primeira vez aqui, ou vai publicar o app?**
+> Comece por **[COMECE-AQUI.md](./COMECE-AQUI.md)** — passo a passo em português,
+> escrito para quem não programa.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+---
 
-## React Compiler
+## Comandos do dia a dia
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+| Comando | O que faz |
+|---|---|
+| `npm install` | Instala as dependências (só na primeira vez) |
+| `npm run dev` | Roda o app na sua máquina para testar |
+| `npm test` | Roda os 46 testes automáticos |
+| `npm run build` | Gera a versão publicável |
+| `npm run lint` | Confere a qualidade do código |
+| `firebase deploy --only hosting` | Publica o site |
 
-## Expanding the ESLint configuration
+## Como o projeto está organizado
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+```
+src/
+  components/     telas e modais
+  hooks/          conexão com o Firestore (transações, cartões, categorias, orçamentos)
+  utils/          regras de negócio sem interface
+    invoice.js      cálculo de fechamento e vencimento de fatura
+    csv.js          leitura e escrita de planilhas
+    importer.js     validação das linhas importadas
+    __tests__/      testes automáticos
+  services/
+    gemini.js     integração com a IA
+functions/        programa que protege a chave da IA no servidor
+```
+
+## Tecnologias
+
+React 19 + Vite 8, Tailwind CSS 4, Firebase (Authentication, Firestore e Cloud
+Functions) e Vitest para os testes.
+
+## Segurança
+
+- O acesso é restrito à coleção `allowlist` do Firestore, validada tanto no app
+  quanto no servidor.
+- A chave da API de IA fica no Secret Manager do Google e nunca chega ao navegador.
+- Cada usuário tem limite de 100 chamadas de IA por dia.
+- O arquivo `.env` **nunca** deve ser versionado nem compartilhado.
+
+Detalhes técnicos em [SEGURANCA.md](./SEGURANCA.md).

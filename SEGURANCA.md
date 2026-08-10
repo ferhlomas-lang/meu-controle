@@ -1,7 +1,7 @@
 # Segurança — resumo técnico
 
 > 👉 **Se você quer o passo a passo para executar, abra
-> [PASSO-A-PASSO-SEGURANCA.md](./PASSO-A-PASSO-SEGURANCA.md).**
+> [COMECE-AQUI.md](./COMECE-AQUI.md).**
 > Este arquivo é a referência técnica do que foi feito e por quê.
 
 ## O problema encontrado

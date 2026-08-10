@@ -1,10 +1,9 @@
 # Cloud Function — proxy seguro para a IA
 
-> **Status: pronta, mas ainda não publicada.**
-> O deploy exige o plano Blaze do Firebase. Enquanto o projeto estiver no plano
-> gratuito, o app usa `VITE_AI_MODE=direct` com a chave restrita por domínio
-> (veja `SEGURANCA.md` na raiz). Este código fica aqui aguardando a migração —
-> quando ela acontecer, basta seguir os passos abaixo e trocar uma linha do `.env`.
+> **Status: pronta, aguardando o deploy.**
+> O passo a passo completo para publicar está em
+> [`COMECE-AQUI.md`](../COMECE-AQUI.md) na raiz do projeto — use aquele guia.
+> Este arquivo é a referência técnica da função.
 
 Esta função existe para que a chave da API do Gemini **nunca chegue ao navegador**.
 O aplicativo chama a função; a função adiciona a chave e devolve a resposta.
