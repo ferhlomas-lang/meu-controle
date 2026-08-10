@@ -1,0 +1,27 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // O usuário está autorizado se o e-mail dele existir como documento na coleção 'allowlist'
+    function isAllowed() {
+      return request.auth != null
+        && request.auth.token.email != null
+        && exists(/databases/$(database)/documents/allowlist/$(request.auth.token.email.lower()));
+    }
+
+    // Cada usuário pode LER apenas o documento da allowlist com o próprio e-mail
+    // (necessário para o app validar o acesso). Ninguém escreve via app.
+    match /allowlist/{email} {
+      allow read: if request.auth != null
+        && request.auth.token.email != null
+        && request.auth.token.email.lower() == email;
+      allow write: if false;
+    }
+
+    // Dados do usuário (transactions, cards, categories):
+    // apenas o próprio usuário, e somente se estiver na allowlist
+    match /users/{userId}/{document=**} {
+      allow read, write: if isAllowed() && request.auth.uid == userId;
+    }
+  }
+}
