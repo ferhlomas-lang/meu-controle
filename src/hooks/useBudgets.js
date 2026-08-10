@@ -33,5 +33,14 @@ export function useBudgets(user) {
     }
   }, [user]);
 
-  return { budgets, saveBudget };
+  // Apaga todos os orçamentos definidos
+  const deleteAllBudgets = useCallback(async () => {
+    if (!user) throw new Error('Sem sessão iniciada.');
+    await Promise.all(
+      budgets.map(b => deleteDoc(doc(db, getDbPath(user.uid, 'budgets'), b.id)))
+    );
+    return budgets.length;
+  }, [user, budgets]);
+
+  return { budgets, saveBudget, deleteAllBudgets };
 }

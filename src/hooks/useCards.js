@@ -35,5 +35,14 @@ export function useCards(user) {
     await deleteDoc(doc(db, getDbPath(user.uid, 'cards'), id));
   }, [user]);
 
-  return { cards, saveCard, deleteCard };
+  // Apaga todos os cartões cadastrados. Ação irreversível.
+  const deleteAllCards = useCallback(async () => {
+    if (!user) throw new Error('Sem sessão iniciada.');
+    await Promise.all(
+      cards.map(c => deleteDoc(doc(db, getDbPath(user.uid, 'cards'), c.id)))
+    );
+    return cards.length;
+  }, [user, cards]);
+
+  return { cards, saveCard, deleteCard, deleteAllCards };
 }

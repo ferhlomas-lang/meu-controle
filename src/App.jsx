@@ -2,7 +2,8 @@ import { useState, useRef, useCallback, useMemo } from 'react';
 import { Loader2, FileText, FileSpreadsheet, RefreshCw } from 'lucide-react';
 
 import { TYPES, PAYMENT_METHODS } from './constants';
-import { currentMonthISO } from './utils/format';
+import { currentMonthISO, formatDate } from './utils/format';
+import { MODELO_HEADERS, downloadText } from './utils/csv';
 import { findMigratable, migrateCategory } from './utils/migration';
 import { useAuth } from './hooks/useAuth';
 import { useTransactions } from './hooks/useTransactions';
@@ -17,13 +18,15 @@ import TransactionForm from './components/TransactionForm';
 import TransactionTable from './components/TransactionTable';
 import EditTransactionModal from './components/EditTransactionModal';
 import CardsView from './components/CardsView';
+import SettingsView from './components/SettingsView';
 import Toast from './components/Toast';
 import ConfirmDialog from './components/ConfirmDialog';
 
 const TAB_TITLES = {
   dashboard: 'Visão Geral',
   transactions: 'Gestão de Lançamentos',
-  cards: 'Cartões e Faturas'
+  cards: 'Cartões e Faturas',
+  settings: 'Configurações'
 };
 
 export default function App() {
@@ -31,10 +34,15 @@ export default function App() {
   const [currentMonthYear, setCurrentMonthYear] = useState(currentMonthISO());
 
   const { user, loadingAuth, authError, loginGoogle, logout } = useAuth();
-  const { transactions, addTransactions, updateTransaction, deleteTransaction, deleteGroup } = useTransactions(user);
-  const { cards, saveCard, deleteCard } = useCards(user);
-  const { customCategories, categoriesByType, addCategory, removeCategory } = useCategories(user);
-  const { budgets, saveBudget } = useBudgets(user);
+  const {
+    transactions, addTransactions, updateTransaction,
+    deleteTransaction, deleteGroup, deleteAllTransactions
+  } = useTransactions(user);
+  const { cards, saveCard, deleteCard, deleteAllCards } = useCards(user);
+  const {
+    customCategories, categoriesByType, addCategory, removeCategory, deleteAllCategories
+  } = useCategories(user);
+  const { budgets, saveBudget, deleteAllBudgets } = useBudgets(user);
 
   // Lançamentos com categorias antigas (detalhadas) que podem ser convertidos
   const migratable = useMemo(() => findMigratable(transactions), [transactions]);
@@ -50,8 +58,8 @@ export default function App() {
 
   // --- Diálogo de confirmação genérico ---
   const [confirmState, setConfirmState] = useState(null);
-  const requestConfirm = useCallback(({ title, message, options, onSelect }) => {
-    setConfirmState({ title, message, options, onSelect });
+  const requestConfirm = useCallback(({ title, message, options, onSelect, requireText, danger }) => {
+    setConfirmState({ title, message, options, onSelect, requireText, danger });
   }, []);
 
   // --- Edição ---
@@ -120,27 +128,30 @@ export default function App() {
   };
 
   // --- Exportação CSV ---
+  // Usa exatamente as mesmas colunas da importação, para que o arquivo exportado
+  // possa ser editado no Excel e trazido de volta sem precisar de ajustes.
   const handleExportCSV = () => {
     const cardById = Object.fromEntries(cards.map(c => [c.id, c]));
-    const headers = ["Data", "Descrição", "Categoria", "Tipo", "Forma de Pagamento", "Cartão", "Fatura", "Valor"];
+    const aspas = (v) => `"${(v ?? '').toString().replace(/"/g, '""')}"`;
+
     const rows = transactions.map(t => {
-      const desc = `"${(t.description || '').replace(/"/g, '""')}"`;
-      const val = (t.amount ?? 0).toString().replace('.', ',');
+      const val = (t.amount ?? 0).toFixed(2).replace('.', ',');
       const isCredit = t.paymentMethod === PAYMENT_METHODS.CREDIT;
-      const payment = isCredit ? 'Cartão de Crédito' : 'Dinheiro/Débito';
+      const payment = isCredit ? 'Cartão' : 'Dinheiro';
       const cardName = t.cardId ? (cardById[t.cardId]?.name || '') : '';
-      return `${t.date};${desc};"${t.category}";"${t.type}";"${payment}";"${cardName}";"${t.invoiceMonth || ''}";${val}`;
+      return [
+        formatDate(t.date),          // dia/mês/ano, igual ao modelo
+        aspas(t.description),
+        aspas(t.category),
+        t.type,
+        payment,
+        aspas(cardName),
+        val
+      ].join(';');
     });
 
-    // O prefixo BOM garante que os acentos fiquem corretos no Excel
-    const BOM = String.fromCharCode(0xFEFF);
-    const csvContent = "data:text/csv;charset=utf-8," + BOM + headers.join(";") + "\n" + rows.join("\n");
-    const link = document.createElement("a");
-    link.setAttribute("href", encodeURI(csvContent));
-    link.setAttribute("download", "meus_lancamentos.csv");
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    const conteudo = [MODELO_HEADERS.join(';'), ...rows].join('\n');
+    downloadText('meus_lancamentos.csv', conteudo);
   };
 
   if (loadingAuth) {
@@ -248,6 +259,26 @@ export default function App() {
             requestConfirm={requestConfirm}
           />
         )}
+
+        {activeTab === 'settings' && (
+          <SettingsView
+            cards={cards}
+            categoriesByType={categoriesByType}
+            customCategories={customCategories}
+            addCategory={addCategory}
+            removeCategory={removeCategory}
+            transactions={transactions}
+            budgets={budgets}
+            addTransactions={addTransactions}
+            deleteAllTransactions={deleteAllTransactions}
+            deleteAllCards={deleteAllCards}
+            deleteAllCategories={deleteAllCategories}
+            deleteAllBudgets={deleteAllBudgets}
+            onExportCSV={handleExportCSV}
+            showToast={showToast}
+            requestConfirm={requestConfirm}
+          />
+        )}
       </main>
 
       {editingTx && (
@@ -261,18 +292,24 @@ export default function App() {
         />
       )}
 
-      <ConfirmDialog
-        open={!!confirmState}
-        title={confirmState?.title}
-        message={confirmState?.message}
-        options={confirmState?.options || []}
-        onSelect={(value) => {
-          const fn = confirmState?.onSelect;
-          setConfirmState(null);
-          if (fn) fn(value);
-        }}
-        onCancel={() => setConfirmState(null)}
-      />
+      {/* Montado apenas quando há confirmação pendente: assim o campo de digitação
+          da confirmação começa sempre vazio, sem precisar limpar no efeito. */}
+      {confirmState && (
+        <ConfirmDialog
+          open
+          title={confirmState.title}
+          message={confirmState.message}
+          requireText={confirmState.requireText}
+          danger={confirmState.danger}
+          options={confirmState.options || []}
+          onSelect={(value) => {
+            const fn = confirmState.onSelect;
+            setConfirmState(null);
+            if (fn) fn(value);
+          }}
+          onCancel={() => setConfirmState(null)}
+        />
+      )}
 
       <Toast toast={toast} />
     </div>

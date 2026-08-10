@@ -56,5 +56,21 @@ export function useTransactions(user) {
     return ids.length;
   }, [user, transactions]);
 
-  return { transactions, addTransactions, updateTransaction, deleteTransaction, deleteGroup };
+  // Apaga TODOS os lançamentos do usuário. Ação irreversível.
+  // O Firestore aceita no máximo 500 operações por lote, então dividimos em blocos.
+  const deleteAllTransactions = useCallback(async () => {
+    if (!user) throw new Error('Sem sessão iniciada.');
+    const ids = transactions.map(t => t.id);
+    for (let i = 0; i < ids.length; i += 400) {
+      const batch = writeBatch(db);
+      ids.slice(i, i + 400).forEach(id => batch.delete(doc(db, getDbPath(user.uid), id)));
+      await batch.commit();
+    }
+    return ids.length;
+  }, [user, transactions]);
+
+  return {
+    transactions, addTransactions, updateTransaction,
+    deleteTransaction, deleteGroup, deleteAllTransactions
+  };
 }

@@ -50,5 +50,14 @@ export function useCategories(user) {
     return result;
   }, [customCategories]);
 
-  return { customCategories, categoriesByType, addCategory, removeCategory };
+  // Apaga todas as categorias personalizadas (as padrão do app continuam existindo)
+  const deleteAllCategories = useCallback(async () => {
+    if (!user) throw new Error('Sem sessão iniciada.');
+    await Promise.all(
+      customCategories.map(c => deleteDoc(doc(db, getDbPath(user.uid, 'categories'), c.id)))
+    );
+    return customCategories.length;
+  }, [user, customCategories]);
+
+  return { customCategories, categoriesByType, addCategory, removeCategory, deleteAllCategories };
 }

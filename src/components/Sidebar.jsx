@@ -1,9 +1,10 @@
-import { LayoutDashboard, List, CreditCard, Wallet, LogOut } from 'lucide-react';
+import { LayoutDashboard, List, CreditCard, Wallet, LogOut, Settings } from 'lucide-react';
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', shortLabel: 'Início', icon: LayoutDashboard },
   { id: 'transactions', label: 'Lançamentos', shortLabel: 'Lançamentos', icon: List },
-  { id: 'cards', label: 'Cartões e Faturas', shortLabel: 'Cartões', icon: CreditCard }
+  { id: 'cards', label: 'Cartões e Faturas', shortLabel: 'Cartões', icon: CreditCard },
+  { id: 'settings', label: 'Configurações', shortLabel: 'Ajustes', icon: Settings }
 ];
 
 export default function Sidebar({ activeTab, onTabChange, user, onLogout }) {
