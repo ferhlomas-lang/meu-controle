@@ -1,12 +1,31 @@
+import { httpsCallable } from 'firebase/functions';
+import { functions } from '../firebase';
 import { TYPES, CATEGORIES } from '../constants';
 
-// --- Integração Gemini API ---
-// ATENÇÃO: qualquer chave colocada aqui fica visível a quem abrir o site (o código roda no navegador).
-// O ideal é criar uma Cloud Function no Firebase que guarda a chave no servidor e repassa a resposta.
-const apiKey = "REMOVIDA-DO-HISTORICO";
+// --- Integração com a IA (Gemini) ---
+//
+// Existem dois modos de funcionamento, controlados pela variável VITE_AI_MODE:
+//
+//   'direct' (padrão)  → chama a API do Google direto do navegador usando
+//                        VITE_GEMINI_API_KEY. Funciona no plano gratuito do Firebase.
+//                        A chave fica visível no código publicado, por isso ela PRECISA
+//                        estar restrita por domínio e com cota diária. Veja SEGURANCA.md.
+//
+//   'proxy'  (futuro)  → chama a Cloud Function 'callGemini', que guarda a chave no
+//                        servidor. É a opção mais segura, mas exige o plano Blaze do
+//                        Firebase. O código já está pronto em functions/ para quando
+//                        fizer sentido migrar.
+//
+const AI_MODE = import.meta.env.VITE_AI_MODE || 'direct';
+const localApiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
+
 // Modelos em ordem de preferência: se um for descontinuado (404), tenta o seguinte
 const MODELS = ['gemini-3.5-flash', 'gemini-flash-latest', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite'];
-const geminiUrl = (model) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+const geminiUrl = (model) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${localApiKey}`;
+
+if (AI_MODE === 'direct' && import.meta.env.PROD && !localApiKey) {
+  console.warn('[FinControl] VITE_GEMINI_API_KEY não definida: os recursos de IA ficarão indisponíveis.');
+}
 
 const fetchWithRetry = async (url, options, maxRetries = 4) => {
   const delays = [1000, 2000, 4000, 8000];
@@ -32,8 +51,11 @@ const fetchWithRetry = async (url, options, maxRetries = 4) => {
   }
 };
 
-// Chama a API tentando os modelos na ordem definida; em 404 (modelo descontinuado), passa ao próximo
-const callGemini = async (payload) => {
+// Modo 'direct': tenta os modelos na ordem definida; em 404 (descontinuado), passa ao próximo
+const callGeminiDirect = async (payload) => {
+  if (!localApiKey) {
+    throw new Error('Chave da IA não configurada. Crie um arquivo .env com VITE_GEMINI_API_KEY.');
+  }
   const options = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -50,6 +72,27 @@ const callGemini = async (payload) => {
   }
   throw lastError;
 };
+
+// Modo 'proxy': a Cloud Function recebe o payload, adiciona a chave e devolve a resposta
+const callGeminiProxy = async (payload) => {
+  try {
+    const fn = httpsCallable(functions, 'callGemini');
+    const result = await fn({ payload });
+    return result.data;
+  } catch (error) {
+    if (error.code === 'functions/not-found' || error.code === 'functions/internal') {
+      throw new Error(
+        'O serviço de IA ainda não foi publicado. Faça o deploy da Cloud Function ' +
+        '(instruções em functions/README.md) ou use VITE_AI_MODE=direct.',
+        { cause: error }
+      );
+    }
+    throw error;
+  }
+};
+
+const callGemini = (payload) =>
+  AI_MODE === 'direct' ? callGeminiDirect(payload) : callGeminiProxy(payload);
 
 export const generateInsights = async ({ incomes, expenses, summary }) => {
   const prompt = `Você é um consultor financeiro. Analise este resumo financeiro de um mês:

@@ -2,6 +2,7 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore';
+import { getFunctions } from 'firebase/functions';
 
 // Configuração do Firebase
 // SUBSTITUA AS CREDENCIAIS ABAIXO pelas do seu projeto Firebase real, se necessário.
@@ -21,6 +22,8 @@ export const auth = getAuth(app);
 export const db = initializeFirestore(app, {
   localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
 });
+// Cloud Functions (usadas como proxy seguro para a IA, guardando a chave no servidor)
+export const functions = getFunctions(app, 'southamerica-east1');
 export const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
 
 // Caminho da base de dados por utilizador
