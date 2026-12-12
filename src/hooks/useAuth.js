@@ -1,7 +1,5 @@
-/* global __initial_auth_token */
 import { useState, useEffect } from 'react';
 import {
-  signInWithCustomToken,
   onAuthStateChanged,
   GoogleAuthProvider,
   signInWithPopup,
@@ -24,17 +22,6 @@ export function useAuth() {
   const [authError, setAuthError] = useState(null);
 
   useEffect(() => {
-    const initAuth = async () => {
-      try {
-        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-          await signInWithCustomToken(auth, __initial_auth_token);
-        }
-      } catch (error) {
-        console.error("Erro na autenticação:", error);
-      }
-    };
-    initAuth();
-
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       if (!currentUser) {
         setUser(null);

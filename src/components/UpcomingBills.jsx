@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { CalendarClock, CreditCard, Receipt } from 'lucide-react';
 import { TYPES, PAYMENT_METHODS } from '../constants';
 import { formatCurrency, formatDate, formatMonthYear, todayISO } from '../utils/format';
-import { getInvoiceMonth, addMonthsToYM, invoiceDueDate } from '../utils/invoice';
+import { invoiceMonthForCard, addMonthsToYM, invoiceDueDate, summarizeInvoice } from '../utils/invoice';
 
 const HORIZON_DAYS = 15;
 
@@ -31,22 +31,18 @@ export default function UpcomingBills({ transactions, cards }) {
     // Faturas não pagas com vencimento na janela
     const invoiceItems = [];
     cards.forEach(card => {
-      const currentYM = getInvoiceMonth(today, card.closingDay);
+      const currentYM = invoiceMonthForCard(today, card);
       [addMonthsToYM(currentYM, -1), currentYM, addMonthsToYM(currentYM, 1)].forEach(ym => {
-        const total = transactions
-          .filter(t => t.type === TYPES.SAIDA && t.paymentMethod === PAYMENT_METHODS.CREDIT
-            && t.cardId === card.id && t.invoiceMonth === ym)
-          .reduce((acc, t) => acc + t.amount, 0);
-        if (total <= 0) return;
-        const isPaid = transactions.some(t => t.isInvoicePayment && t.cardId === card.id && t.invoiceMonth === ym);
-        if (isPaid) return;
+        // O que ainda falta pagar: um pagamento parcial deixa o saldo restante na lista
+        const { remaining } = summarizeInvoice(transactions, card.id, ym);
+        if (remaining <= 0.005) return;
         const due = invoiceDueDate(ym, card.closingDay, card.dueDay);
         if (due >= today && due <= end) {
           invoiceItems.push({
             key: `inv-${card.id}-${ym}`,
             date: due,
             description: `Fatura ${card.name} (${formatMonthYear(ym)})`,
-            amount: total,
+            amount: remaining,
             kind: 'invoice'
           });
         }

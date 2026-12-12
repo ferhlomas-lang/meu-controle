@@ -38,3 +38,10 @@ export const todayISO = () => {
 
 // Mês atual em fuso local ('YYYY-MM')
 export const currentMonthISO = () => todayISO().slice(0, 7);
+
+// Quantos dias separam duas datas 'YYYY-MM-DD'. Negativo quando 'to' já passou.
+export const daysBetween = (fromStr, toStr) => {
+  const [fy, fm, fd] = fromStr.split('-').map(Number);
+  const [ty, tm, td] = toStr.split('-').map(Number);
+  return Math.round((new Date(ty, tm - 1, td) - new Date(fy, fm - 1, fd)) / 86400000);
+};

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { collection, doc, setDoc, deleteDoc, onSnapshot } from 'firebase/firestore';
 import { db, getDbPath } from '../firebase';
+import { deleteIdsInBatches } from '../utils/firestore';
 
 // Cartões de crédito: { id, name, closingDay, dueDay, limit, color }
 export function useCards(user) {
@@ -38,10 +39,7 @@ export function useCards(user) {
   // Apaga todos os cartões cadastrados. Ação irreversível.
   const deleteAllCards = useCallback(async () => {
     if (!user) throw new Error('Sem sessão iniciada.');
-    await Promise.all(
-      cards.map(c => deleteDoc(doc(db, getDbPath(user.uid, 'cards'), c.id)))
-    );
-    return cards.length;
+    return deleteIdsInBatches(getDbPath(user.uid, 'cards'), cards.map(c => c.id));
   }, [user, cards]);
 
   return { cards, saveCard, deleteCard, deleteAllCards };

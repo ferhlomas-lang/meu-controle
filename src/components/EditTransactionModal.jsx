@@ -1,8 +1,8 @@
 import { useState, useMemo } from 'react';
-import { X, Loader2, CreditCard } from 'lucide-react';
+import { X, Loader2, CreditCard, Undo2 } from 'lucide-react';
 import { TYPES, CATEGORIES, PAYMENT_METHODS } from '../constants';
 import { formatMonthYear } from '../utils/format';
-import { getInvoiceMonth } from '../utils/invoice';
+import { invoiceMonthForCard } from '../utils/invoice';
 
 // Edição de um lançamento individual (uma parcela de cada vez)
 export default function EditTransactionModal({ tx, cards, categories, onSave, onClose, showToast }) {
@@ -12,7 +12,8 @@ export default function EditTransactionModal({ tx, cards, categories, onSave, on
     amount: tx.amount.toString(),
     category: tx.category,
     date: tx.date,
-    paymentTarget: tx.paymentMethod === PAYMENT_METHODS.CREDIT && tx.cardId ? `card:${tx.cardId}` : 'cash'
+    paymentTarget: tx.paymentMethod === PAYMENT_METHODS.CREDIT && tx.cardId ? `card:${tx.cardId}` : 'cash',
+    isRefund: !!tx.isRefund
   });
   const [isSaving, setIsSaving] = useState(false);
 
@@ -29,17 +30,21 @@ export default function EditTransactionModal({ tx, cards, categories, onSave, on
 
   const isCreditAvailable = form.type === TYPES.SAIDA && !tx.isInvoicePayment;
   const invoiceMonth = selectedCard && isCreditAvailable
-    ? getInvoiceMonth(form.date, selectedCard.closingDay)
+    ? invoiceMonthForCard(form.date, selectedCard)
     : null;
 
   const handleChange = (e) => {
-    const { name, value } = e.target;
+    const { name, value, type, checked } = e.target;
+    const inputValue = type === 'checkbox' ? checked : value;
     setForm(prev => {
-      const next = { ...prev, [name]: value };
+      const next = { ...prev, [name]: inputValue };
       if (name === 'type') {
         next.category = categoryOptions(value)[0];
         if (value !== TYPES.SAIDA) next.paymentTarget = 'cash';
       }
+      // Fora do cartão não existe estorno de fatura
+      if (name === 'paymentTarget' && inputValue === 'cash') next.isRefund = false;
+      if (name === 'type' && value !== TYPES.SAIDA) next.isRefund = false;
       return next;
     });
   };
@@ -57,7 +62,8 @@ export default function EditTransactionModal({ tx, cards, categories, onSave, on
         date: form.date,
         paymentMethod: isCredit ? PAYMENT_METHODS.CREDIT : PAYMENT_METHODS.CASH,
         cardId: isCredit ? selectedCard.id : null,
-        invoiceMonth: isCredit ? invoiceMonth : null
+        invoiceMonth: isCredit ? invoiceMonth : null,
+        isRefund: isCredit && !!form.isRefund
       });
       showToast('Lançamento atualizado!', 'success');
       onClose();
@@ -137,10 +143,26 @@ export default function EditTransactionModal({ tx, cards, categories, onSave, on
             <input type="text" name="description" required value={form.description} onChange={handleChange} className={inputClass} />
           </div>
 
+          {selectedCard && isCreditAvailable && (
+            <div className="sm:col-span-2 flex items-start gap-2">
+              <input
+                type="checkbox" id="editIsRefund" name="isRefund"
+                checked={form.isRefund} onChange={handleChange}
+                className="w-4 h-4 mt-0.5 text-emerald-600 bg-slate-100 border-slate-300 rounded focus:ring-emerald-500 cursor-pointer"
+              />
+              <label htmlFor="editIsRefund" className="text-sm text-slate-700 cursor-pointer">
+                <span className="font-medium">Estorno, reembolso ou cashback</span>
+                <span className="text-slate-400"> — abate da fatura em vez de somar.</span>
+              </label>
+            </div>
+          )}
+
           {invoiceMonth && (
-            <div className="sm:col-span-2 flex items-center gap-2 text-sm text-violet-700 bg-violet-50 border border-violet-100 rounded-xl px-4 py-2.5">
-              <CreditCard size={16} />
-              Entrará na fatura de <strong>{formatMonthYear(invoiceMonth)}</strong> do cartão {selectedCard.name}.
+            <div className={`sm:col-span-2 flex items-center gap-2 text-sm border rounded-xl px-4 py-2.5 ${form.isRefund ? 'text-emerald-700 bg-emerald-50 border-emerald-100' : 'text-violet-700 bg-violet-50 border-violet-100'}`}>
+              {form.isRefund ? <Undo2 size={16} /> : <CreditCard size={16} />}
+              {form.isRefund
+                ? <>Vai <strong>abater</strong> da fatura de <strong>{formatMonthYear(invoiceMonth)}</strong> do cartão {selectedCard.name}.</>
+                : <>Entrará na fatura de <strong>{formatMonthYear(invoiceMonth)}</strong> do cartão {selectedCard.name}.</>}
             </div>
           )}
 

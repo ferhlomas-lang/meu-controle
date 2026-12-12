@@ -1,42 +1,20 @@
 import { useMemo } from 'react';
 import { Sparkle, CreditCard } from 'lucide-react';
-import { TYPES, PAYMENT_METHODS, CARD_COLORS } from '../constants';
-import { formatCurrency, formatDate, todayISO } from '../utils/format';
-import { getInvoiceMonth, invoiceDueDate } from '../utils/invoice';
-
-const daysBetween = (fromStr, toStr) => {
-  const [fy, fm, fd] = fromStr.split('-').map(Number);
-  const [ty, tm, td] = toStr.split('-').map(Number);
-  return Math.round((new Date(ty, tm - 1, td) - new Date(fy, fm - 1, fd)) / 86400000);
-};
+import { CARD_COLORS } from '../constants';
+import { formatCurrency, formatDate, todayISO, daysBetween } from '../utils/format';
+import { invoiceMonthForCard, invoiceDueDate, cardAvailable } from '../utils/invoice';
 
 // Sugere o melhor cartão para comprar HOJE: o que dá mais dias até o pagamento da fatura
 export default function BestCard({ cards, transactions }) {
   const ranking = useMemo(() => {
     const today = todayISO();
 
-    // Limite disponível por cartão (mesma lógica da aba Cartões)
-    const availableByCard = {};
-    cards.forEach(card => {
-      if (!card.limit || card.limit <= 0) {
-        availableByCard[card.id] = null;
-        return;
-      }
-      const paidMonths = new Set(
-        transactions.filter(t => t.isInvoicePayment && t.cardId === card.id).map(t => t.invoiceMonth)
-      );
-      const unpaid = transactions
-        .filter(t => t.type === TYPES.SAIDA && t.paymentMethod === PAYMENT_METHODS.CREDIT
-          && t.cardId === card.id && !paidMonths.has(t.invoiceMonth))
-        .reduce((acc, t) => acc + t.amount, 0);
-      availableByCard[card.id] = card.limit - unpaid;
-    });
-
     return cards
       .map(card => {
-        const invoiceMonth = getInvoiceMonth(today, card.closingDay);
+        const invoiceMonth = invoiceMonthForCard(today, card);
         const dueDate = invoiceDueDate(invoiceMonth, card.closingDay, card.dueDay);
-        const available = availableByCard[card.id];
+        // Mesma conta da aba Cartões: comprado menos pago
+        const available = cardAvailable(transactions, card);
         return {
           card,
           dueDate,

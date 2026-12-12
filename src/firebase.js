@@ -1,12 +1,12 @@
-/* global __firebase_config, __app_id */
 import { initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore';
 import { getFunctions } from 'firebase/functions';
 
-// Configuração do Firebase
-// SUBSTITUA AS CREDENCIAIS ABAIXO pelas do seu projeto Firebase real, se necessário.
-const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {
+// Configuração do Firebase.
+// Estes valores não são segredo: identificam o projeto e ficam visíveis em qualquer app
+// web do Firebase. Quem protege os dados são as regras do Firestore e a allowlist.
+const firebaseConfig = {
   apiKey: "AIzaSyCDdRnuLDjk8cqylcY0SQ2yD373tf1BaP8",
   authDomain: "meu-fincontrol.firebaseapp.com",
   projectId: "meu-fincontrol",
@@ -24,11 +24,9 @@ export const db = initializeFirestore(app, {
 });
 // Cloud Functions (usadas como proxy seguro para a IA, guardando a chave no servidor)
 export const functions = getFunctions(app, 'southamerica-east1');
-export const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
 
-// Caminho da base de dados por utilizador
-export const getDbPath = (userId, collectionName = 'transactions') => {
-  return typeof __app_id !== 'undefined'
-    ? `artifacts/${appId}/users/${userId}/${collectionName}`
-    : `users/${userId}/${collectionName}`;
-};
+// Caminho da base de dados por utilizador.
+// Precisa bater exatamente com o match de firestore.rules — qualquer outro caminho
+// resulta em permissão negada.
+export const getDbPath = (userId, collectionName = 'transactions') =>
+  `users/${userId}/${collectionName}`;

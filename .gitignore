@@ -30,3 +30,6 @@ functions/node_modules
 *.njsproj
 *.sln
 *.sw?
+
+# Cache do Firebase CLI
+.firebase/

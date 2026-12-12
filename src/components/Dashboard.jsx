@@ -5,11 +5,13 @@ import {
 } from 'lucide-react';
 import { TYPES, PAYMENT_METHODS, PIE_COLORS } from '../constants';
 import { formatCurrency, MONTH_NAMES_SHORT } from '../utils/format';
-import { addMonthsToYM } from '../utils/invoice';
+import { addMonthsToYM, signedAmount, round2 } from '../utils/invoice';
 import { generateInsights } from '../services/gemini';
 import UpcomingBills from './UpcomingBills';
 import BudgetSection from './BudgetSection';
 import BestCard from './BestCard';
+import CardAlerts from './CardAlerts';
+import InvoiceForecast from './InvoiceForecast';
 
 const isCredit = (t) => t.paymentMethod === PAYMENT_METHODS.CREDIT;
 
@@ -29,7 +31,7 @@ function DeltaBadge({ current, previous, invert = false }) {
 
 export default function Dashboard({
   transactions, currentMonthYear, cards,
-  budgets, saveBudget, saidaCategories, showToast
+  budgets, saveBudget, saidaCategories, showToast, onVerFaturas
 }) {
   const [insights, setInsights] = useState("");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -39,13 +41,13 @@ export default function Dashboard({
     const monthTx = transactions.filter(t => t.date?.startsWith(currentMonthYear));
 
     const incomes = monthTx.filter(t => t.type === TYPES.ENTRADA).reduce((acc, t) => acc + t.amount, 0);
-    const expenses = monthTx.filter(t => t.type === TYPES.SAIDA && !isCredit(t)).reduce((acc, t) => acc + t.amount, 0);
-    const superavit = incomes - expenses;
+    const expenses = monthTx.filter(t => t.type === TYPES.SAIDA && !isCredit(t)).reduce((acc, t) => acc + signedAmount(t), 0);
+    const superavit = round2(incomes - expenses);
 
-    // Compras no crédito que cairão na fatura deste mês
+    // Compras no crédito que cairão na fatura deste mês (estornos abatem)
     const creditThisInvoice = transactions
       .filter(t => t.type === TYPES.SAIDA && isCredit(t) && t.invoiceMonth === currentMonthYear)
-      .reduce((acc, t) => acc + t.amount, 0);
+      .reduce((acc, t) => acc + signedAmount(t), 0);
 
     const totalInvested = transactions.filter(t => t.type === TYPES.INVESTIMENTO).reduce((acc, t) => acc + t.amount, 0);
     const totalWithdrawn = transactions.filter(t => t.type === TYPES.RESGATE).reduce((acc, t) => acc + t.amount, 0);
@@ -54,7 +56,7 @@ export default function Dashboard({
     const prevYM = addMonthsToYM(currentMonthYear, -1);
     const prevTx = transactions.filter(t => t.date?.startsWith(prevYM));
     const prevIncomes = prevTx.filter(t => t.type === TYPES.ENTRADA).reduce((acc, t) => acc + t.amount, 0);
-    const prevExpenses = prevTx.filter(t => t.type === TYPES.SAIDA && !isCredit(t)).reduce((acc, t) => acc + t.amount, 0);
+    const prevExpenses = prevTx.filter(t => t.type === TYPES.SAIDA && !isCredit(t)).reduce((acc, t) => acc + signedAmount(t), 0);
 
     return {
       incomes, expenses, superavit, creditThisInvoice,
@@ -63,16 +65,22 @@ export default function Dashboard({
     };
   }, [transactions, currentMonthYear]);
 
-  // Gráfico de colunas (ano inteiro, fluxo de caixa)
+  // Gráfico de colunas (ano inteiro, fluxo de caixa).
+  // Uma passada só pelo histórico, distribuindo cada lançamento no mês dele — antes eram
+  // doze varreduras da lista inteira, uma por coluna do gráfico.
   const chartData = useMemo(() => {
     const year = currentMonthYear.split('-')[0];
-    return MONTH_NAMES_SHORT.map((monthName, index) => {
-      const monthPrefix = `${year}-${String(index + 1).padStart(2, '0')}`;
-      const monthTx = transactions.filter(t => t.date?.startsWith(monthPrefix));
-      const incomes = monthTx.filter(t => t.type === TYPES.ENTRADA).reduce((acc, t) => acc + t.amount, 0);
-      const expenses = monthTx.filter(t => t.type === TYPES.SAIDA && !isCredit(t)).reduce((acc, t) => acc + t.amount, 0);
-      return { monthName, incomes, expenses };
+    const meses = MONTH_NAMES_SHORT.map(monthName => ({ monthName, incomes: 0, expenses: 0 }));
+
+    transactions.forEach(t => {
+      if (!t.date?.startsWith(year)) return;
+      const index = Number(t.date.slice(5, 7)) - 1;
+      if (index < 0 || index > 11) return;
+      if (t.type === TYPES.ENTRADA) meses[index].incomes += t.amount || 0;
+      else if (t.type === TYPES.SAIDA && !isCredit(t)) meses[index].expenses += signedAmount(t);
     });
+
+    return meses;
   }, [transactions, currentMonthYear]);
 
   const chartMaxValue = Math.max(...chartData.flatMap(d => [d.incomes, d.expenses]), 1000);
@@ -85,13 +93,16 @@ export default function Dashboard({
       !t.isInvoicePayment &&
       (isCredit(t) ? t.invoiceMonth === currentMonthYear : t.date?.startsWith(currentMonthYear))
     );
+    // Estornos abatem da categoria original, então o gasto mostrado é o líquido
     const grouped = monthTx.reduce((acc, t) => {
-      acc[t.category] = (acc[t.category] || 0) + t.amount;
+      acc[t.category] = (acc[t.category] || 0) + signedAmount(t);
       return acc;
     }, {});
+    // Uma categoria que ficou zerada ou negativa por estorno não vira fatia do gráfico
+    Object.keys(grouped).forEach(cat => { if (grouped[cat] <= 0) delete grouped[cat]; });
 
     const total = Object.values(grouped).reduce((a, b) => a + b, 0);
-    if (total === 0) return { data: [], total: 0, gradient: '' };
+    if (total <= 0) return { data: [], total: 0, gradient: '' };
 
     const sorted = Object.entries(grouped)
       .map(([category, amount]) => ({ category, amount }))
@@ -130,6 +141,8 @@ export default function Dashboard({
 
   return (
     <div className="space-y-6">
+      <CardAlerts transactions={transactions} cards={cards} onVerFaturas={onVerFaturas} />
+
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6">
         <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 flex flex-col">
           <div className="flex justify-between items-start mb-4">
@@ -292,6 +305,8 @@ export default function Dashboard({
           showToast={showToast}
         />
       </div>
+
+      <InvoiceForecast transactions={transactions} cards={cards} />
 
       {/* Painel IA */}
       <div className="bg-gradient-to-br from-indigo-900 to-slate-900 p-6 rounded-2xl shadow-sm border border-indigo-800 text-white relative overflow-hidden print:hidden">

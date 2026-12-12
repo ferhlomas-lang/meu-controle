@@ -47,6 +47,12 @@ export default function App() {
   // Lançamentos com categorias antigas (detalhadas) que podem ser convertidos
   const migratable = useMemo(() => findMigratable(transactions), [transactions]);
 
+  // Vem dos avisos do painel: abre a aba Cartões já no mês da fatura avisada
+  const verFatura = useCallback((invoiceYM) => {
+    if (invoiceYM) setCurrentMonthYear(invoiceYM);
+    setActiveTab('cards');
+  }, []);
+
   // --- Toast ---
   const [toast, setToast] = useState(null);
   const toastTimer = useRef(null);
@@ -207,6 +213,7 @@ export default function App() {
             saveBudget={saveBudget}
             saidaCategories={categoriesByType[TYPES.SAIDA]}
             showToast={showToast}
+            onVerFaturas={verFatura}
           />
         )}
 

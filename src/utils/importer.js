@@ -7,7 +7,7 @@
 //   - duplicata: já existe algo igual, então vem desmarcada por padrão
 
 import { TYPES, PAYMENT_METHODS } from '../constants';
-import { getInvoiceMonth } from './invoice';
+import { invoiceMonthForCard } from './invoice';
 import {
   parseCSV, mapHeaders, parseDate, parseAmount, parseType,
   parsePaymentMethod, bestMatch, normalize
@@ -158,7 +158,7 @@ export const analisarArquivo = (texto, { categoriesByType, cards, transactions }
     let invoiceMonth = null;
     if (cardId && date) {
       const cartao = cards.find(c => c.id === cardId);
-      if (cartao?.closingDay) invoiceMonth = getInvoiceMonth(date, cartao.closingDay);
+      if (cartao?.closingDay) invoiceMonth = invoiceMonthForCard(date, cartao);
     }
 
     // --- Duplicatas ---
@@ -218,6 +218,7 @@ export const montarTransacoes = (linhas) =>
       invoiceMonth: l.invoiceMonth,
       groupId: null,
       isInvoicePayment: false,
+      isRefund: false,
       importedAt: new Date().toISOString(),
       createdAt: new Date().toISOString()
     }));

@@ -1,8 +1,8 @@
 import { useState, useMemo } from 'react';
-import { PlusCircle, Sparkles, Loader2, CreditCard, Settings2 } from 'lucide-react';
+import { PlusCircle, Sparkles, Loader2, CreditCard, Settings2, Undo2 } from 'lucide-react';
 import { TYPES, CATEGORIES, PAYMENT_METHODS } from '../constants';
 import { todayISO, formatMonthYear } from '../utils/format';
-import { getInvoiceMonth, addMonthsToYM } from '../utils/invoice';
+import { invoiceMonthForCard, addMonthsToYM } from '../utils/invoice';
 import { smartFillTransaction } from '../services/gemini';
 import CategoryManagerModal from './CategoryManagerModal';
 
@@ -13,6 +13,7 @@ const emptyForm = () => ({
   category: CATEGORIES[TYPES.SAIDA][0],
   date: todayISO(),
   paymentTarget: 'cash', // 'cash' ou 'card:<id>'
+  isRefund: false,       // estorno/reembolso: abate da fatura em vez de somar
   isRecurring: false,
   recurrenceType: 'installment',
   installments: 2
@@ -35,7 +36,7 @@ export default function TransactionForm({
 
   const isCreditAvailable = formData.type === TYPES.SAIDA;
   const firstInvoiceMonth = selectedCard && isCreditAvailable
-    ? getInvoiceMonth(formData.date, selectedCard.closingDay)
+    ? invoiceMonthForCard(formData.date, selectedCard)
     : null;
 
   const handleInputChange = (e) => {
@@ -46,6 +47,12 @@ export default function TransactionForm({
       if (name === 'type') {
         newData.category = categories[inputValue][0];
         if (inputValue !== TYPES.SAIDA) newData.paymentTarget = 'cash';
+      }
+      // Estorno só existe no cartão, e não se parcela: é um crédito único na fatura
+      if (name === 'paymentTarget' && inputValue === 'cash') newData.isRefund = false;
+      if (name === 'isRefund' && inputValue) {
+        newData.isRecurring = false;
+        newData.installments = 2;
       }
       return newData;
     });
@@ -127,14 +134,18 @@ export default function TransactionForm({
         cardId: isCredit ? selectedCard.id : null,
         invoiceMonth: null,
         groupId,
+        // Guardado para que a detecção de assinaturas saiba distinguir uma cobrança
+        // fixa mensal de um parcelamento — olhando só valores, os dois são idênticos.
+        recurrenceType: isRec ? formData.recurrenceType : null,
         isInvoicePayment: false,
+        isRefund: isCredit && !!formData.isRefund,
         createdAt: new Date().toISOString()
       };
 
       if (isCredit) {
         tx.invoiceMonth = isInstallment
-          ? addMonthsToYM(getInvoiceMonth(formData.date, selectedCard.closingDay), i)
-          : getInvoiceMonth(txDate, selectedCard.closingDay);
+          ? addMonthsToYM(invoiceMonthForCard(formData.date, selectedCard), i)
+          : invoiceMonthForCard(txDate, selectedCard);
       }
 
       txs.push(tx);
@@ -157,6 +168,7 @@ export default function TransactionForm({
         ...prev,
         description: '',
         amount: '',
+        isRefund: false,
         isRecurring: false,
         installments: 2
       }));
@@ -273,27 +285,45 @@ export default function TransactionForm({
             />
           </div>
 
-          {firstInvoiceMonth && (
-            <div className="md:col-span-2 lg:col-span-12 flex items-center gap-2 text-sm text-violet-700 bg-violet-50 border border-violet-100 rounded-xl px-4 py-2.5">
-              <CreditCard size={16} />
-              {formData.isRecurring && formData.recurrenceType === 'installment' && formData.installments > 1
-                ? <>Parcelas a partir da fatura de <strong>{formatMonthYear(firstInvoiceMonth)}</strong> do cartão {selectedCard.name} (fecha dia {selectedCard.closingDay}).</>
-                : <>Esta compra entrará na fatura de <strong>{formatMonthYear(firstInvoiceMonth)}</strong> do cartão {selectedCard.name} (fecha dia {selectedCard.closingDay}).</>}
+          {selectedCard && isCreditAvailable && (
+            <div className="md:col-span-2 lg:col-span-12 flex items-start gap-2">
+              <input
+                type="checkbox" id="isRefund" name="isRefund"
+                checked={formData.isRefund} onChange={handleInputChange}
+                className="w-4 h-4 mt-0.5 text-emerald-600 bg-slate-100 border-slate-300 rounded focus:ring-emerald-500 cursor-pointer"
+              />
+              <label htmlFor="isRefund" className="text-sm text-slate-700 cursor-pointer">
+                <span className="font-medium">Estorno, reembolso ou cashback</span>
+                <span className="text-slate-400"> — abate da fatura em vez de somar. Use a mesma categoria da compra original para que o gasto se anule.</span>
+              </label>
             </div>
           )}
 
-          <div className="md:col-span-2 lg:col-span-12 flex items-center gap-2 mt-2 pt-2 border-t border-slate-100">
-            <input
-              type="checkbox" id="isRecurring" name="isRecurring"
-              checked={formData.isRecurring} onChange={handleInputChange}
-              className="w-4 h-4 text-emerald-600 bg-slate-100 border-slate-300 rounded focus:ring-emerald-500 cursor-pointer"
-            />
-            <label htmlFor="isRecurring" className="text-sm font-medium text-slate-700 cursor-pointer">
-              Lançamento Recorrente ou Parcelado
-            </label>
-          </div>
+          {firstInvoiceMonth && (
+            <div className={`md:col-span-2 lg:col-span-12 flex items-center gap-2 text-sm border rounded-xl px-4 py-2.5 ${formData.isRefund ? 'text-emerald-700 bg-emerald-50 border-emerald-100' : 'text-violet-700 bg-violet-50 border-violet-100'}`}>
+              {formData.isRefund ? <Undo2 size={16} /> : <CreditCard size={16} />}
+              {formData.isRefund
+                ? <>Este estorno vai <strong>abater</strong> da fatura de <strong>{formatMonthYear(firstInvoiceMonth)}</strong> do cartão {selectedCard.name}.</>
+                : formData.isRecurring && formData.recurrenceType === 'installment' && formData.installments > 1
+                  ? <>Parcelas a partir da fatura de <strong>{formatMonthYear(firstInvoiceMonth)}</strong> do cartão {selectedCard.name} (fecha dia {selectedCard.closingDay}).</>
+                  : <>Esta compra entrará na fatura de <strong>{formatMonthYear(firstInvoiceMonth)}</strong> do cartão {selectedCard.name} (fecha dia {selectedCard.closingDay}).</>}
+            </div>
+          )}
 
-          {formData.isRecurring && (
+          {!formData.isRefund && (
+            <div className="md:col-span-2 lg:col-span-12 flex items-center gap-2 mt-2 pt-2 border-t border-slate-100">
+              <input
+                type="checkbox" id="isRecurring" name="isRecurring"
+                checked={formData.isRecurring} onChange={handleInputChange}
+                className="w-4 h-4 text-emerald-600 bg-slate-100 border-slate-300 rounded focus:ring-emerald-500 cursor-pointer"
+              />
+              <label htmlFor="isRecurring" className="text-sm font-medium text-slate-700 cursor-pointer">
+                Lançamento Recorrente ou Parcelado
+              </label>
+            </div>
+          )}
+
+          {formData.isRecurring && !formData.isRefund && (
             <>
               <div className="flex flex-col gap-1.5 lg:col-span-8">
                 <label className="text-sm font-medium text-slate-600">Tipo de Repetição</label>

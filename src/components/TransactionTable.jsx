@@ -88,7 +88,12 @@ export default function TransactionTable({ transactions, cards, currentMonthYear
                 return (
                   <tr key={tx.id} className="border-b border-slate-50 hover:bg-slate-50/50 transition-colors">
                     <td className="p-4 text-sm text-slate-600 whitespace-nowrap">{formatDate(tx.date)}</td>
-                    <td className="p-4 text-sm font-medium text-slate-800">{tx.description}</td>
+                    <td className="p-4 text-sm font-medium text-slate-800">
+                      {tx.description}
+                      {tx.isRefund && (
+                        <span className="ml-2 px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-full text-[11px] font-medium align-middle">estorno</span>
+                      )}
+                    </td>
                     <td className="p-4 text-sm text-slate-500">
                       <span className="px-2.5 py-1 bg-slate-100 rounded-full text-xs">{tx.category}</span>
                     </td>
@@ -118,11 +123,12 @@ export default function TransactionTable({ transactions, cards, currentMonthYear
                       )}
                     </td>
                     <td className={`p-4 text-sm font-bold text-right whitespace-nowrap
-                      ${tx.type === TYPES.ENTRADA || tx.type === TYPES.RESGATE ? 'text-emerald-600' :
+                      ${tx.isRefund ? 'text-emerald-600' :
+                        tx.type === TYPES.ENTRADA || tx.type === TYPES.RESGATE ? 'text-emerald-600' :
                         tx.type === TYPES.SAIDA ? 'text-red-600' :
                         'text-blue-600'}`}
                     >
-                      {tx.type === TYPES.SAIDA || tx.type === TYPES.INVESTIMENTO ? '-' : '+'}{formatCurrency(tx.amount)}
+                      {tx.isRefund ? '+' : (tx.type === TYPES.SAIDA || tx.type === TYPES.INVESTIMENTO ? '-' : '+')}{formatCurrency(tx.amount)}
                     </td>
                     <td className="p-4 text-center print:hidden">
                       <div className="flex items-center justify-center gap-1">

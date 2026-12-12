@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { collection, doc, setDoc, deleteDoc, onSnapshot } from 'firebase/firestore';
 import { db, getDbPath } from '../firebase';
+import { deleteIdsInBatches } from '../utils/firestore';
 import { CATEGORIES as DEFAULT_CATEGORIES } from '../constants';
 
 // Categorias personalizadas do usuário: { id, type, name }
@@ -53,10 +54,7 @@ export function useCategories(user) {
   // Apaga todas as categorias personalizadas (as padrão do app continuam existindo)
   const deleteAllCategories = useCallback(async () => {
     if (!user) throw new Error('Sem sessão iniciada.');
-    await Promise.all(
-      customCategories.map(c => deleteDoc(doc(db, getDbPath(user.uid, 'categories'), c.id)))
-    );
-    return customCategories.length;
+    return deleteIdsInBatches(getDbPath(user.uid, 'categories'), customCategories.map(c => c.id));
   }, [user, customCategories]);
 
   return { customCategories, categoriesByType, addCategory, removeCategory, deleteAllCategories };

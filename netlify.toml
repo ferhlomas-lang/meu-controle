@@ -1,0 +1,39 @@
+# Publicação do FinControl no Netlify.
+#
+# O Netlify serve apenas os arquivos estáticos (a pasta dist). Firestore, Auth e a
+# Cloud Function da IA continuam no Firebase e são chamados pelo navegador — por isso
+# o deploy do Firebase ainda é necessário para functions e firestore:rules.
+
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  # Mesma versão usada no desenvolvimento
+  NODE_VERSION = "22"
+
+# O app é uma SPA: qualquer rota precisa devolver o index.html, senão atualizar a
+# página em qualquer tela que não a inicial devolve 404.
+# Equivale ao "rewrites" que já existe no firebase.json.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+# O service worker nunca pode ficar em cache: se ficar, o app trava numa versão
+# antiga e as atualizações não chegam.
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+# Os arquivos com hash no nome podem ser cacheados para sempre.
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"

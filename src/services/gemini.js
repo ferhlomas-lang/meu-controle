@@ -19,8 +19,10 @@ import { TYPES, CATEGORIES } from '../constants';
 const AI_MODE = import.meta.env.VITE_AI_MODE || 'proxy';
 const localApiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
 
-// Modelos em ordem de preferência: se um for descontinuado (404), tenta o seguinte
-const MODELS = ['gemini-3.5-flash', 'gemini-flash-latest', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite'];
+// Modelos em ordem de preferência: se um for descontinuado (404), tenta o seguinte.
+// Só é usada no modo 'direct'; no modo 'proxy' quem escolhe o modelo é a Cloud Function.
+// ATENÇÃO: espelha a lista de functions/index.js. Ao mudar lá, mude aqui também.
+const MODELS = ['gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-flash-latest'];
 const geminiUrl = (model) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${localApiKey}`;
 
 if (AI_MODE === 'direct' && import.meta.env.PROD) {

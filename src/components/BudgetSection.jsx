@@ -2,8 +2,10 @@ import { useState, useMemo } from 'react';
 import { Target, X, Loader2 } from 'lucide-react';
 import { TYPES, PAYMENT_METHODS, INVOICE_PAYMENT_CATEGORY } from '../constants';
 import { formatCurrency, formatMonthYear } from '../utils/format';
+import { signedAmount } from '../utils/invoice';
 
-// Gasto do mês por categoria (mesma lógica do gráfico de setores: crédito entra no mês da fatura)
+// Gasto do mês por categoria (mesma lógica do gráfico de setores: crédito entra no mês da
+// fatura, e estornos abatem do que foi gasto na categoria)
 const spentByCategory = (transactions, month) => {
   const monthTx = transactions.filter(t =>
     t.type === TYPES.SAIDA &&
@@ -11,7 +13,7 @@ const spentByCategory = (transactions, month) => {
     (t.paymentMethod === PAYMENT_METHODS.CREDIT ? t.invoiceMonth === month : t.date?.startsWith(month))
   );
   return monthTx.reduce((acc, t) => {
-    acc[t.category] = (acc[t.category] || 0) + t.amount;
+    acc[t.category] = (acc[t.category] || 0) + signedAmount(t);
     return acc;
   }, {});
 };

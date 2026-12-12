@@ -9,12 +9,16 @@ initializeApp();
 // Para definir: firebase functions:secrets:set GEMINI_API_KEY
 const GEMINI_API_KEY = defineSecret('GEMINI_API_KEY');
 
-// Modelos em ordem de preferência: se um for descontinuado (404), tenta o seguinte
+// Modelos em ordem de preferência: se um for descontinuado (404), tenta o seguinte.
+// A queda é sempre de estável para estável. 'gemini-flash-latest' é um alias que a Google
+// troca sozinha e pode apontar para um modelo em preview, por isso fica como último recurso.
+//
+// ATENÇÃO: esta lista é espelhada em src/services/gemini.js (usada só no modo 'direct').
+// Ao mudar aqui, mude lá também.
 const MODELS = [
   'gemini-3.5-flash',
-  'gemini-flash-latest',
-  'gemini-3-flash-preview',
-  'gemini-3.1-flash-lite'
+  'gemini-3.1-flash-lite',
+  'gemini-flash-latest'
 ];
 
 const geminiUrl = (model, key) =>

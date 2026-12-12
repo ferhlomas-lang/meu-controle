@@ -7,7 +7,7 @@ import { TYPES, PAYMENT_METHODS } from '../constants';
 import { formatCurrency, formatDate } from '../utils/format';
 import { buildTemplateCSV, downloadText } from '../utils/csv';
 import { analisarArquivo, montarTransacoes } from '../utils/importer';
-import { getInvoiceMonth } from '../utils/invoice';
+import { invoiceMonthForCard } from '../utils/invoice';
 
 const TIPO_LABEL = {
   [TYPES.ENTRADA]: 'Entrada',
@@ -83,7 +83,7 @@ export default function ImportModal({
         ...l,
         cardId: novoCardId || null,
         paymentMethod: novoCardId ? PAYMENT_METHODS.CREDIT : PAYMENT_METHODS.CASH,
-        invoiceMonth: cartao?.closingDay && l.date ? getInvoiceMonth(l.date, cartao.closingDay) : null
+        invoiceMonth: cartao?.closingDay && l.date ? invoiceMonthForCard(l.date, cartao) : null
       };
     }));
   };

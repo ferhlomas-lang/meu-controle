@@ -3,6 +3,7 @@ import {
   collection, doc, onSnapshot, writeBatch, updateDoc, deleteDoc
 } from 'firebase/firestore';
 import { db, getDbPath } from '../firebase';
+import { deleteIdsInBatches } from '../utils/firestore';
 
 export function useTransactions(user) {
   const [transactions, setTransactions] = useState([]);
@@ -50,23 +51,13 @@ export function useTransactions(user) {
   const deleteGroup = useCallback(async (groupId) => {
     if (!user) throw new Error('Sem sessão iniciada.');
     const ids = transactions.filter(t => t.groupId === groupId).map(t => t.id);
-    const batch = writeBatch(db);
-    ids.forEach(id => batch.delete(doc(db, getDbPath(user.uid), id)));
-    await batch.commit();
-    return ids.length;
+    return deleteIdsInBatches(getDbPath(user.uid), ids);
   }, [user, transactions]);
 
   // Apaga TODOS os lançamentos do usuário. Ação irreversível.
-  // O Firestore aceita no máximo 500 operações por lote, então dividimos em blocos.
   const deleteAllTransactions = useCallback(async () => {
     if (!user) throw new Error('Sem sessão iniciada.');
-    const ids = transactions.map(t => t.id);
-    for (let i = 0; i < ids.length; i += 400) {
-      const batch = writeBatch(db);
-      ids.slice(i, i + 400).forEach(id => batch.delete(doc(db, getDbPath(user.uid), id)));
-      await batch.commit();
-    }
-    return ids.length;
+    return deleteIdsInBatches(getDbPath(user.uid), transactions.map(t => t.id));
   }, [user, transactions]);
 
   return {

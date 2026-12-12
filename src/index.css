@@ -1,1 +1,24 @@
 @import "tailwindcss";
+
+/* --- Impressão de uma fatura isolada ---
+   O app inteiro já tem regras de impressão (as classes print:hidden espalhadas pelos
+   componentes). Para imprimir SÓ a fatura de um cartão, montamos um bloco separado no
+   fim do <body> e escondemos o app inteiro enquanto ele está sendo impresso. */
+
+#fatura-impressao {
+  display: none;
+}
+
+@media print {
+  body.imprimindo-fatura > #root {
+    display: none !important;
+  }
+
+  body.imprimindo-fatura #fatura-impressao {
+    display: block !important;
+  }
+
+  @page {
+    margin: 1.5cm;
+  }
+}

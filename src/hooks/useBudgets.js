@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { collection, doc, setDoc, deleteDoc, onSnapshot } from 'firebase/firestore';
 import { db, getDbPath } from '../firebase';
+import { deleteIdsInBatches } from '../utils/firestore';
 
 // Orçamentos mensais por categoria (apenas saídas): { id: <categoria>, category, amount }
 export function useBudgets(user) {
@@ -36,10 +37,7 @@ export function useBudgets(user) {
   // Apaga todos os orçamentos definidos
   const deleteAllBudgets = useCallback(async () => {
     if (!user) throw new Error('Sem sessão iniciada.');
-    await Promise.all(
-      budgets.map(b => deleteDoc(doc(db, getDbPath(user.uid, 'budgets'), b.id)))
-    );
-    return budgets.length;
+    return deleteIdsInBatches(getDbPath(user.uid, 'budgets'), budgets.map(b => b.id));
   }, [user, budgets]);
 
   return { budgets, saveBudget, deleteAllBudgets };
