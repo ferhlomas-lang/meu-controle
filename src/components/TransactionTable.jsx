@@ -1,19 +1,35 @@
 import { useState, useMemo } from 'react';
-import { ArrowUpCircle, ArrowDownCircle, PiggyBank, Search, Pencil, Trash2, CreditCard } from 'lucide-react';
+import { ArrowUpCircle, ArrowDownCircle, PiggyBank, Search, Pencil, Trash2, CreditCard, CheckCircle2 } from 'lucide-react';
 import { TYPES, PAYMENT_METHODS } from '../constants';
-import { formatCurrency, formatDate, formatMonthYear } from '../utils/format';
+import { formatCurrency, formatDate, formatMonthYear, todayISO } from '../utils/format';
+import { billStatus } from '../utils/bills';
+import { resolveAccountId } from '../utils/accounts';
 
-export default function TransactionTable({ transactions, cards, currentMonthYear, onEdit, onDelete }) {
+const TYPE_LABELS = {
+  [TYPES.ENTRADA]: 'Entrada',
+  [TYPES.SAIDA]: 'Saída',
+  [TYPES.INVESTIMENTO]: 'Investimento',
+  [TYPES.RESGATE]: 'Resgate'
+};
+
+export default function TransactionTable({ transactions, cards, accounts = [], currentMonthYear, onEdit, onDelete, onPayBill }) {
   const [monthScope, setMonthScope] = useState('current'); // 'current' | 'all'
   const [typeFilter, setTypeFilter] = useState('all');
   const [search, setSearch] = useState('');
 
   const cardById = useMemo(() => Object.fromEntries(cards.map(c => [c.id, c])), [cards]);
+  const accountById = useMemo(() => Object.fromEntries(accounts.map(a => [a.id, a])), [accounts]);
+  const hoje = todayISO();
 
   const filtered = useMemo(() => {
     return transactions.filter(t => {
-      if (monthScope === 'current' && !t.date?.startsWith(currentMonthYear)) return false;
-      if (typeFilter !== 'all' && t.type !== typeFilter) return false;
+      // "A pagar" mostra as pendentes de qualquer mês, para nenhuma atrasada ficar escondida
+      if (typeFilter === 'pending') {
+        if (billStatus(t, hoje) === 'paga') return false;
+      } else {
+        if (monthScope === 'current' && !t.date?.startsWith(currentMonthYear)) return false;
+        if (typeFilter !== 'all' && t.type !== typeFilter) return false;
+      }
       if (search.trim()) {
         const q = search.trim().toLowerCase();
         const cardName = t.cardId ? (cardById[t.cardId]?.name || '') : '';
@@ -21,7 +37,7 @@ export default function TransactionTable({ transactions, cards, currentMonthYear
       }
       return true;
     });
-  }, [transactions, monthScope, typeFilter, search, currentMonthYear, cardById]);
+  }, [transactions, monthScope, typeFilter, search, currentMonthYear, cardById, hoje]);
 
   const filteredTotal = useMemo(() => filtered.reduce((acc, t) => {
     if (t.type === TYPES.ENTRADA || t.type === TYPES.RESGATE) return acc + t.amount;
@@ -35,7 +51,7 @@ export default function TransactionTable({ transactions, cards, currentMonthYear
       <div className="p-6 border-b border-slate-100 flex flex-col lg:flex-row lg:justify-between lg:items-center gap-4">
         <div>
           <h3 className="text-lg font-bold text-slate-800">Histórico de Transações</h3>
-          <p className="text-xs text-slate-400 mt-0.5">{filtered.length} registo(s) · Saldo do filtro: {formatCurrency(filteredTotal)}</p>
+          <p className="text-xs text-slate-400 mt-0.5">{filtered.length} registro(s) · Saldo do filtro: {formatCurrency(filteredTotal)}</p>
         </div>
         <div className="flex flex-col sm:flex-row gap-3 print:hidden">
           <div className="relative">
@@ -54,6 +70,7 @@ export default function TransactionTable({ transactions, cards, currentMonthYear
             <option value={TYPES.SAIDA}>Saídas</option>
             <option value={TYPES.INVESTIMENTO}>Investimentos</option>
             <option value={TYPES.RESGATE}>Resgates</option>
+            <option value="pending">Contas a pagar (todas)</option>
           </select>
           <select value={monthScope} onChange={(e) => setMonthScope(e.target.value)} className={inputClass}>
             <option value="current">Mês filtrado ({formatMonthYear(currentMonthYear)})</option>
@@ -85,6 +102,8 @@ export default function TransactionTable({ transactions, cards, currentMonthYear
               filtered.map(tx => {
                 const card = tx.cardId ? cardById[tx.cardId] : null;
                 const isCredit = tx.paymentMethod === PAYMENT_METHODS.CREDIT;
+                const status = billStatus(tx, hoje);
+                const account = !isCredit && accounts.length ? accountById[resolveAccountId(tx, accounts)] : null;
                 return (
                   <tr key={tx.id} className="border-b border-slate-50 hover:bg-slate-50/50 transition-colors">
                     <td className="p-4 text-sm text-slate-600 whitespace-nowrap">{formatDate(tx.date)}</td>
@@ -92,6 +111,12 @@ export default function TransactionTable({ transactions, cards, currentMonthYear
                       {tx.description}
                       {tx.isRefund && (
                         <span className="ml-2 px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-full text-[11px] font-medium align-middle">estorno</span>
+                      )}
+                      {status === 'pendente' && (
+                        <span className="ml-2 px-2 py-0.5 bg-amber-50 text-amber-700 rounded-full text-[11px] font-medium align-middle">a pagar</span>
+                      )}
+                      {status === 'atrasada' && (
+                        <span className="ml-2 px-2 py-0.5 bg-red-50 text-red-700 rounded-full text-[11px] font-medium align-middle">atrasada</span>
                       )}
                     </td>
                     <td className="p-4 text-sm text-slate-500">
@@ -108,7 +133,7 @@ export default function TransactionTable({ transactions, cards, currentMonthYear
                          tx.type === TYPES.SAIDA ? <ArrowDownCircle size={14}/> :
                          tx.type === TYPES.INVESTIMENTO ? <PiggyBank size={14}/> :
                          <ArrowUpCircle size={14} className="rotate-45" />}
-                        {tx.type.charAt(0).toUpperCase() + tx.type.slice(1)}
+                        {TYPE_LABELS[tx.type] || tx.type}
                       </span>
                     </td>
                     <td className="p-4 text-sm text-slate-500 whitespace-nowrap">
@@ -119,7 +144,7 @@ export default function TransactionTable({ transactions, cards, currentMonthYear
                           {tx.invoiceMonth && <span className="text-violet-400">· Fat. {formatMonthYear(tx.invoiceMonth)}</span>}
                         </span>
                       ) : (
-                        <span className="text-xs text-slate-400">Dinheiro/Débito</span>
+                        <span className="text-xs text-slate-400">{account ? account.name : 'Dinheiro/Débito'}</span>
                       )}
                     </td>
                     <td className={`p-4 text-sm font-bold text-right whitespace-nowrap
@@ -132,6 +157,15 @@ export default function TransactionTable({ transactions, cards, currentMonthYear
                     </td>
                     <td className="p-4 text-center print:hidden">
                       <div className="flex items-center justify-center gap-1">
+                        {status !== 'paga' && onPayBill && (
+                          <button
+                            onClick={() => onPayBill(tx)}
+                            className="p-2 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors"
+                            title="Marcar como paga"
+                          >
+                            <CheckCircle2 size={16} />
+                          </button>
+                        )}
                         <button
                           onClick={() => onEdit(tx)}
                           className="p-2 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors"
@@ -142,7 +176,7 @@ export default function TransactionTable({ transactions, cards, currentMonthYear
                         <button
                           onClick={() => onDelete(tx)}
                           className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
-                          title="Eliminar"
+                          title="Excluir"
                         >
                           <Trash2 size={16} />
                         </button>

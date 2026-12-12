@@ -1,19 +1,26 @@
 import { useState, useMemo } from 'react';
 import { X, Loader2, CreditCard, Undo2 } from 'lucide-react';
 import { TYPES, CATEGORIES, PAYMENT_METHODS } from '../constants';
-import { formatMonthYear } from '../utils/format';
+import { formatMonthYear, todayISO } from '../utils/format';
 import { invoiceMonthForCard } from '../utils/invoice';
+import { isBill } from '../utils/bills';
+import { PaymentTargetSelect } from './AccountPicker';
+import { accountIdFromTarget } from '../utils/paymentTarget';
 
 // Edição de um lançamento individual (uma parcela de cada vez)
-export default function EditTransactionModal({ tx, cards, categories, onSave, onClose, showToast }) {
+export default function EditTransactionModal({ tx, cards, accounts = [], categories, onSave, onClose, showToast }) {
   const [form, setForm] = useState({
     type: tx.type,
     description: tx.description,
     amount: tx.amount.toString(),
     category: tx.category,
     date: tx.date,
-    paymentTarget: tx.paymentMethod === PAYMENT_METHODS.CREDIT && tx.cardId ? `card:${tx.cardId}` : 'cash',
-    isRefund: !!tx.isRefund
+    paymentTarget: tx.paymentMethod === PAYMENT_METHODS.CREDIT && tx.cardId
+      ? `card:${tx.cardId}`
+      : (tx.accountId ? `acct:${tx.accountId}` : 'cash'),
+    isRefund: !!tx.isRefund,
+    isPending: tx.isPending === true,
+    paidDate: tx.paidDate || todayISO()
   });
   const [isSaving, setIsSaving] = useState(false);
 
@@ -29,6 +36,11 @@ export default function EditTransactionModal({ tx, cards, categories, onSave, on
     : [form.category, ...categoryOptions(form.type)];
 
   const isCreditAvailable = form.type === TYPES.SAIDA && !tx.isInvoicePayment;
+  // Pagamento de fatura escolhe só a conta; os outros tipos também, quando há contas
+  const showTarget = isCreditAvailable || accounts.length > 0;
+  const isBillNow = !selectedCard && isBill({ ...tx, type: form.type, paymentMethod: PAYMENT_METHODS.CASH });
+  // Estava pendente e agora foi marcada como paga: pergunta a data do pagamento
+  const askPaidDate = isBillNow && tx.isPending === true && !form.isPending;
   const invoiceMonth = selectedCard && isCreditAvailable
     ? invoiceMonthForCard(form.date, selectedCard)
     : null;
@@ -40,10 +52,10 @@ export default function EditTransactionModal({ tx, cards, categories, onSave, on
       const next = { ...prev, [name]: inputValue };
       if (name === 'type') {
         next.category = categoryOptions(value)[0];
-        if (value !== TYPES.SAIDA) next.paymentTarget = 'cash';
+        if (value !== TYPES.SAIDA && prev.paymentTarget.startsWith('card:')) next.paymentTarget = 'cash';
       }
       // Fora do cartão não existe estorno de fatura
-      if (name === 'paymentTarget' && inputValue === 'cash') next.isRefund = false;
+      if (name === 'paymentTarget' && !inputValue.startsWith('card:')) next.isRefund = false;
       if (name === 'type' && value !== TYPES.SAIDA) next.isRefund = false;
       return next;
     });
@@ -63,7 +75,13 @@ export default function EditTransactionModal({ tx, cards, categories, onSave, on
         paymentMethod: isCredit ? PAYMENT_METHODS.CREDIT : PAYMENT_METHODS.CASH,
         cardId: isCredit ? selectedCard.id : null,
         invoiceMonth: isCredit ? invoiceMonth : null,
-        isRefund: isCredit && !!form.isRefund
+        isRefund: isCredit && !!form.isRefund,
+        accountId: isCredit ? null : accountIdFromTarget(form.paymentTarget, accounts),
+        isPending: isBillNow && !!form.isPending,
+        // Data do pagamento só existe em conta paga; pendente volta a não ter
+        paidDate: isBillNow && !form.isPending
+          ? (askPaidDate ? form.paidDate : (tx.paidDate || null))
+          : null
       });
       showToast('Lançamento atualizado!', 'success');
       onClose();
@@ -116,15 +134,19 @@ export default function EditTransactionModal({ tx, cards, categories, onSave, on
             </select>
           </div>
 
-          {isCreditAvailable && (
+          {showTarget && (
             <div className="flex flex-col gap-1.5 sm:col-span-2">
-              <label className="text-sm font-medium text-slate-600">Forma de Pagamento</label>
-              <select name="paymentTarget" value={form.paymentTarget} onChange={handleChange} className={inputClass}>
-                <option value="cash">Dinheiro / Débito / Pix</option>
-                {cards.map(card => (
-                  <option key={card.id} value={`card:${card.id}`}>💳 {card.name}</option>
-                ))}
-              </select>
+              <label className="text-sm font-medium text-slate-600">
+                {isCreditAvailable ? 'Forma de Pagamento' : 'Conta'}
+              </label>
+              <PaymentTargetSelect
+                accounts={accounts}
+                cards={cards}
+                allowCards={isCreditAvailable}
+                value={form.paymentTarget}
+                onChange={handleChange}
+                className={inputClass}
+              />
             </div>
           )}
 
@@ -157,6 +179,26 @@ export default function EditTransactionModal({ tx, cards, categories, onSave, on
             </div>
           )}
 
+          {isBillNow && (
+            <div className="sm:col-span-2 flex items-start gap-2">
+              <input
+                type="checkbox" id="editIsPending" name="isPending"
+                checked={form.isPending} onChange={handleChange}
+                className="w-4 h-4 mt-0.5 text-amber-600 bg-slate-100 border-slate-300 rounded focus:ring-amber-500 cursor-pointer"
+              />
+              <label htmlFor="editIsPending" className="text-sm text-slate-700 cursor-pointer">
+                <span className="font-medium">Ainda não paga (conta a pagar)</span>
+              </label>
+            </div>
+          )}
+
+          {askPaidDate && (
+            <div className="flex flex-col gap-1.5 sm:col-span-2">
+              <label className="text-sm font-medium text-slate-600">Data do pagamento</label>
+              <input type="date" name="paidDate" required value={form.paidDate} onChange={handleChange} className={inputClass} />
+            </div>
+          )}
+
           {invoiceMonth && (
             <div className={`sm:col-span-2 flex items-center gap-2 text-sm border rounded-xl px-4 py-2.5 ${form.isRefund ? 'text-emerald-700 bg-emerald-50 border-emerald-100' : 'text-violet-700 bg-violet-50 border-violet-100'}`}>
               {form.isRefund ? <Undo2 size={16} /> : <CreditCard size={16} />}
@@ -176,7 +218,7 @@ export default function EditTransactionModal({ tx, cards, categories, onSave, on
               className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-300 text-white font-medium py-2.5 px-6 rounded-xl transition-colors shadow-sm flex items-center gap-2"
             >
               {isSaving && <Loader2 size={16} className="animate-spin" />}
-              Guardar Alterações
+              Salvar Alterações
             </button>
           </div>
         </form>

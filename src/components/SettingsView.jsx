@@ -1,7 +1,10 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import {
-  Upload, Download, FileSpreadsheet, Trash2, Settings2, ShieldAlert, Loader2
+  Upload, Download, FileSpreadsheet, Trash2, Settings2, ShieldAlert, Loader2, DatabaseBackup, FileJson
 } from 'lucide-react';
+import { buildBackup, parseBackup, backupFileName, COLECOES } from '../utils/backup';
+import { downloadText } from '../utils/csv';
+import { todayISO, formatDate } from '../utils/format';
 import ImportModal from './ImportModal';
 import CategoryManagerModal from './CategoryManagerModal';
 
@@ -13,15 +16,67 @@ const Cartao = ({ children }) => (
 
 export default function SettingsView({
   cards, categoriesByType, customCategories, addCategory, removeCategory,
-  transactions, budgets, addTransactions,
-  deleteAllTransactions, deleteAllCards, deleteAllCategories, deleteAllBudgets,
-  onExportCSV, showToast, requestConfirm
+  transactions, budgets, accounts = [], transfers = [], addTransactions,
+  deleteAllTransactions, deleteAllCards, deleteAllCategories, deleteAllBudgets, deleteAllAccounts,
+  onRestoreBackup, onExportCSV, showToast, requestConfirm
 }) {
   const [mostrarImport, setMostrarImport] = useState(false);
   const [mostrarCategorias, setMostrarCategorias] = useState(false);
   const [apagando, setApagando] = useState(false);
+  const [restaurando, setRestaurando] = useState(null); // null | 'lendo' | texto de progresso
+  const arquivoRef = useRef(null);
 
-  const totalItens = transactions.length + cards.length + customCategories.length + budgets.length;
+  const totalItens = transactions.length + cards.length + customCategories.length + budgets.length + accounts.length;
+
+  // --- Backup completo ---
+  const baixarBackup = () => {
+    const backup = buildBackup({
+      transactions, cards, accounts, transfers, budgets, categories: customCategories
+    });
+    downloadText(backupFileName(todayISO()), JSON.stringify(backup, null, 2), 'application/json');
+    showToast('Backup baixado. Guarde o arquivo num lugar seguro (Google Drive, e-mail...).', 'success');
+  };
+
+  const escolherArquivo = () => arquivoRef.current?.click();
+
+  const lerArquivo = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // permite escolher o mesmo arquivo de novo
+    if (!file) return;
+    let lido;
+    try {
+      lido = parseBackup(await file.text());
+    } catch (err) {
+      showToast(err.message, 'error');
+      return;
+    }
+    const linhas = COLECOES
+      .filter(({ key }) => lido.contagem[key] > 0)
+      .map(({ key, label }) => `• ${lido.contagem[key]} ${label}`)
+      .join('\n');
+    const quando = lido.exportedAt ? formatDate(lido.exportedAt.slice(0, 10)) : 'data desconhecida';
+    requestConfirm({
+      title: 'Restaurar este backup?',
+      message:
+        `Backup feito em ${quando}, com:\n\n${linhas || '• nada (arquivo vazio)'}\n\n` +
+        'Cada item do arquivo é gravado pelo seu identificador: o que já existe com o mesmo ' +
+        'identificador volta a ficar como estava no backup, e o que você criou depois e não está ' +
+        'no arquivo continua aqui. Restaurar duas vezes não duplica nada.',
+      options: [{ label: 'Restaurar agora', value: 'go', style: 'primary' }],
+      onSelect: async () => {
+        setRestaurando('Restaurando...');
+        try {
+          const total = await onRestoreBackup(lido.data, (msg) => setRestaurando(msg));
+          showToast(`Backup restaurado: ${total} item(ns) gravado(s).`, 'success');
+        } catch (err) {
+          console.error('Erro ao restaurar backup:', err);
+          showToast('Erro ao restaurar. Parte dos itens pode ter sido gravada; tente de novo — não duplica.', 'error');
+        } finally {
+          setRestaurando(null);
+        }
+      }
+    });
+  };
 
   // --- Exclusão geral, sempre com dupla confirmação ---
   const pedirExclusao = () => {
@@ -37,6 +92,7 @@ export default function SettingsView({
         'Escolha o que deseja apagar. Esta ação não pode ser desfeita.\n\n' +
         `• ${transactions.length} lançamento(s)\n` +
         `• ${cards.length} cartão(ões)\n` +
+        `• ${accounts.length} conta(s) e ${transfers.length} transferência(s)\n` +
         `• ${customCategories.length} categoria(s) personalizada(s)\n` +
         `• ${budgets.length} orçamento(s)`,
       options: [
@@ -52,7 +108,7 @@ export default function SettingsView({
     const soTransacoes = escopo === 'transacoes';
     const oQue = soTransacoes
       ? `${transactions.length} lançamento(s)`
-      : 'TODOS os seus dados (lançamentos, cartões, categorias e orçamentos)';
+      : 'TODOS os seus dados (lançamentos, contas, transferências, cartões, categorias e orçamentos)';
 
     requestConfirm({
       title: 'Tem certeza absoluta?',
@@ -61,7 +117,7 @@ export default function SettingsView({
       message:
         `Você está prestes a apagar ${oQue}.\n\n` +
         'Não existe botão de desfazer e os dados não podem ser recuperados. ' +
-        'Se ainda não fez um backup, cancele agora e clique antes em "Exportar planilha".',
+        'Se ainda não fez um backup, cancele agora e clique antes em "Baixar backup completo".',
       options: [
         { label: soTransacoes ? 'Sim, apagar os lançamentos' : 'Sim, apagar tudo', value: 'confirmado', style: 'danger' }
       ],
@@ -74,7 +130,7 @@ export default function SettingsView({
     try {
       const qtd = await deleteAllTransactions();
       if (!soTransacoes) {
-        await Promise.all([deleteAllCards(), deleteAllCategories(), deleteAllBudgets()]);
+        await Promise.all([deleteAllCards(), deleteAllCategories(), deleteAllBudgets(), deleteAllAccounts()]);
         showToast('Todos os dados foram excluídos.', 'success');
       } else {
         showToast(`${qtd} lançamento(s) excluído(s).`, 'success');
@@ -136,6 +192,42 @@ export default function SettingsView({
         </div>
       </Cartao>
 
+      {/* Backup completo */}
+      <Cartao>
+        <div className="flex items-start gap-4">
+          <div className="p-2.5 bg-indigo-50 rounded-xl shrink-0">
+            <DatabaseBackup size={20} className="text-indigo-600" />
+          </div>
+          <div className="flex-1">
+            <h3 className="font-bold text-slate-800 mb-1">Backup completo</h3>
+            <p className="text-sm text-slate-500 mb-4">
+              Um arquivo com <strong>tudo</strong>: lançamentos com parcelas, assinaturas, estornos e
+              status de pagamento, além de contas, transferências, cartões, orçamentos e categorias.
+              A planilha acima leva só os lançamentos e perde essas marcações — para guardar uma
+              cópia de segurança, use este.
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <button
+                onClick={baixarBackup}
+                className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium py-2.5 px-4 rounded-xl transition-colors shadow-sm"
+              >
+                <FileJson size={16} />
+                Baixar backup completo
+              </button>
+              <button
+                onClick={escolherArquivo}
+                disabled={!!restaurando}
+                className="inline-flex items-center gap-2 bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50 disabled:opacity-60 text-sm font-medium py-2.5 px-4 rounded-xl transition-colors"
+              >
+                {restaurando ? <Loader2 size={16} className="animate-spin" /> : <Upload size={16} />}
+                {restaurando || 'Restaurar de um arquivo'}
+              </button>
+              <input ref={arquivoRef} type="file" accept=".json,application/json" className="hidden" onChange={lerArquivo} />
+            </div>
+          </div>
+        </div>
+      </Cartao>
+
       {/* Categorias */}
       <Cartao>
         <div className="flex items-start gap-4">
@@ -172,7 +264,7 @@ export default function SettingsView({
               depois de um período de testes.
             </p>
             <p className="text-sm text-red-700 font-medium mb-4">
-              A ação é irreversível. Exporte a planilha antes, se quiser guardar um backup.
+              A ação é irreversível. Baixe o backup completo antes, se quiser poder voltar atrás.
             </p>
             <button
               onClick={pedirExclusao}

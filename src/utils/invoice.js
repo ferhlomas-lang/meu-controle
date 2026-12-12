@@ -77,7 +77,7 @@ export const isCardPurchase = (tx, cardId) =>
 
 // Resumo de uma fatura: as compras, o total, quanto já foi pago e o que falta.
 //
-// O que define uma fatura como paga é a SOMA dos pagamentos registados para ela, não a
+// O que define uma fatura como paga é a SOMA dos pagamentos registrados para ela, não a
 // existência de um pagamento. Assim, uma compra lançada depois de a fatura ter sido paga
 // reabre o saldo automaticamente, em vez de desaparecer da cobrança.
 export const summarizeInvoice = (transactions, cardId, ym) => {

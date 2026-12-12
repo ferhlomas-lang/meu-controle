@@ -5,6 +5,8 @@ import { todayISO, formatMonthYear } from '../utils/format';
 import { invoiceMonthForCard, addMonthsToYM } from '../utils/invoice';
 import { smartFillTransaction } from '../services/gemini';
 import CategoryManagerModal from './CategoryManagerModal';
+import { PaymentTargetSelect } from './AccountPicker';
+import { accountIdFromTarget } from '../utils/paymentTarget';
 
 const emptyForm = () => ({
   type: TYPES.SAIDA,
@@ -12,15 +14,16 @@ const emptyForm = () => ({
   amount: '',
   category: CATEGORIES[TYPES.SAIDA][0],
   date: todayISO(),
-  paymentTarget: 'cash', // 'cash' ou 'card:<id>'
+  paymentTarget: 'cash', // 'cash' (conta principal), 'acct:<id>' ou 'card:<id>'
   isRefund: false,       // estorno/reembolso: abate da fatura em vez de somar
+  pendingChoice: null,   // conta a pagar: null = automático pela data; true/false = escolhido
   isRecurring: false,
   recurrenceType: 'installment',
   installments: 2
 });
 
 export default function TransactionForm({
-  cards, addTransactions, showToast,
+  cards, accounts = [], addTransactions, showToast,
   categories, customCategories, addCategory, removeCategory
 }) {
   const [formData, setFormData] = useState(emptyForm());
@@ -35,6 +38,11 @@ export default function TransactionForm({
   }, [formData.paymentTarget, cards]);
 
   const isCreditAvailable = formData.type === TYPES.SAIDA;
+  // Fora das saídas o seletor só aparece se houver contas para escolher
+  const showTarget = isCreditAvailable || accounts.length > 0;
+  // Conta a pagar: só saída em dinheiro/débito/Pix
+  const isBillForm = isCreditAvailable && !selectedCard;
+  const isPendingChecked = formData.pendingChoice ?? (formData.date > todayISO());
   const firstInvoiceMonth = selectedCard && isCreditAvailable
     ? invoiceMonthForCard(formData.date, selectedCard)
     : null;
@@ -46,10 +54,15 @@ export default function TransactionForm({
       const newData = { ...prev, [name]: inputValue };
       if (name === 'type') {
         newData.category = categories[inputValue][0];
-        if (inputValue !== TYPES.SAIDA) newData.paymentTarget = 'cash';
+        // Cartão só existe para saída; a conta escolhida continua valendo
+        if (inputValue !== TYPES.SAIDA && prev.paymentTarget.startsWith('card:')) newData.paymentTarget = 'cash';
+      }
+      if (name === 'isPending') {
+        newData.pendingChoice = inputValue;
+        delete newData.isPending;
       }
       // Estorno só existe no cartão, e não se parcela: é um crédito único na fatura
-      if (name === 'paymentTarget' && inputValue === 'cash') newData.isRefund = false;
+      if (name === 'paymentTarget' && !inputValue.startsWith('card:')) newData.isRefund = false;
       if (name === 'isRefund' && inputValue) {
         newData.isRecurring = false;
         newData.installments = 2;
@@ -92,6 +105,9 @@ export default function TransactionForm({
     const isInstallment = formData.recurrenceType === 'installment';
     const isCredit = !!selectedCard && isCreditAvailable;
     const groupId = totalInst > 1 ? crypto.randomUUID() : null;
+    const accountId = isCredit ? null : accountIdFromTarget(formData.paymentTarget, accounts);
+    const isBillTx = formData.type === TYPES.SAIDA && !isCredit;
+    const hoje = todayISO();
 
     const txs = [];
     let remainingAmount = baseAmount;
@@ -139,6 +155,11 @@ export default function TransactionForm({
         recurrenceType: isRec ? formData.recurrenceType : null,
         isInvoicePayment: false,
         isRefund: isCredit && !!formData.isRefund,
+        accountId,
+        // Conta a pagar: a primeira segue o que o usuário marcou; as seguintes de um
+        // lançamento repetido nascem pendentes se ainda não chegaram (ver utils/bills.js).
+        isPending: isBillTx && (i === 0 ? isPendingChecked : (isPendingChecked || txDate > hoje)),
+        paidDate: null,
         createdAt: new Date().toISOString()
       };
 
@@ -169,12 +190,13 @@ export default function TransactionForm({
         description: '',
         amount: '',
         isRefund: false,
+        pendingChoice: null,
         isRecurring: false,
         installments: 2
       }));
     } catch (error) {
-      console.error("Erro ao guardar lançamento:", error);
-      showToast('Erro ao guardar. Tente novamente.', 'error');
+      console.error("Erro ao salvar lançamento:", error);
+      showToast('Erro ao salvar. Tente novamente.', 'error');
     } finally {
       setIsSaving(false);
     }
@@ -226,7 +248,7 @@ export default function TransactionForm({
             <input type="date" name="date" required value={formData.date} onChange={handleInputChange} className={inputClass} />
           </div>
 
-          <div className={`flex flex-col gap-1.5 ${isCreditAvailable ? 'lg:col-span-3' : 'lg:col-span-5'}`}>
+          <div className={`flex flex-col gap-1.5 ${showTarget ? 'lg:col-span-3' : 'lg:col-span-5'}`}>
             <label className="text-sm font-medium text-slate-600">Tipo</label>
             <select name="type" value={formData.type} onChange={handleInputChange} className={inputClass}>
               <option value={TYPES.ENTRADA}>Entrada</option>
@@ -236,15 +258,19 @@ export default function TransactionForm({
             </select>
           </div>
 
-          {isCreditAvailable && (
+          {showTarget && (
             <div className="flex flex-col gap-1.5 lg:col-span-4">
-              <label className="text-sm font-medium text-slate-600">Forma de Pagamento</label>
-              <select name="paymentTarget" value={formData.paymentTarget} onChange={handleInputChange} className={inputClass}>
-                <option value="cash">Dinheiro / Débito / Pix</option>
-                {cards.map(card => (
-                  <option key={card.id} value={`card:${card.id}`}>💳 {card.name}</option>
-                ))}
-              </select>
+              <label className="text-sm font-medium text-slate-600">
+                {isCreditAvailable ? 'Forma de Pagamento' : formData.type === TYPES.INVESTIMENTO ? 'Sai da conta' : 'Entra na conta'}
+              </label>
+              <PaymentTargetSelect
+                accounts={accounts}
+                cards={cards}
+                allowCards={isCreditAvailable}
+                value={formData.paymentTarget}
+                onChange={handleInputChange}
+                className={inputClass}
+              />
             </div>
           )}
 
@@ -299,6 +325,20 @@ export default function TransactionForm({
             </div>
           )}
 
+          {isBillForm && (
+            <div className="md:col-span-2 lg:col-span-12 flex items-start gap-2">
+              <input
+                type="checkbox" id="isPending" name="isPending"
+                checked={isPendingChecked} onChange={handleInputChange}
+                className="w-4 h-4 mt-0.5 text-amber-600 bg-slate-100 border-slate-300 rounded focus:ring-amber-500 cursor-pointer"
+              />
+              <label htmlFor="isPending" className="text-sm text-slate-700 cursor-pointer">
+                <span className="font-medium">Ainda não paguei (conta a pagar)</span>
+                <span className="text-slate-400"> — fica em "Contas a Vencer" até você marcar como paga e não desconta do saldo da conta antes disso.{formData.isRecurring ? ' Nas repetições, os meses que ainda não chegaram ficam sempre a pagar.' : ''}</span>
+              </label>
+            </div>
+          )}
+
           {firstInvoiceMonth && (
             <div className={`md:col-span-2 lg:col-span-12 flex items-center gap-2 text-sm border rounded-xl px-4 py-2.5 ${formData.isRefund ? 'text-emerald-700 bg-emerald-50 border-emerald-100' : 'text-violet-700 bg-violet-50 border-violet-100'}`}>
               {formData.isRefund ? <Undo2 size={16} /> : <CreditCard size={16} />}
@@ -349,7 +389,7 @@ export default function TransactionForm({
               className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-300 text-white font-medium py-2.5 px-6 rounded-xl transition-colors shadow-sm flex items-center gap-2"
             >
               {isSaving && <Loader2 size={16} className="animate-spin" />}
-              Adicionar Registo
+              Adicionar Lançamento
             </button>
           </div>
         </form>

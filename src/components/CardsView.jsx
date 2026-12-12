@@ -12,6 +12,8 @@ import {
 import CreditSummary from './CreditSummary';
 import Subscriptions from './Subscriptions';
 import InvoicePrintView from './InvoicePrintView';
+import { AccountSelect } from './AccountPicker';
+import { defaultAccount } from '../utils/accounts';
 
 const emptyCard = () => ({
   name: '',
@@ -49,8 +51,8 @@ function CardFormModal({ card, onSave, onClose, showToast }) {
       showToast(card ? 'Cartão atualizado!' : 'Cartão adicionado!', 'success');
       onClose();
     } catch (error) {
-      console.error("Erro ao guardar cartão:", error);
-      showToast('Erro ao guardar o cartão.', 'error');
+      console.error("Erro ao salvar cartão:", error);
+      showToast('Erro ao salvar o cartão.', 'error');
     } finally {
       setIsSaving(false);
     }
@@ -144,7 +146,7 @@ function CardFormModal({ card, onSave, onClose, showToast }) {
               className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-300 text-white font-medium py-2.5 px-6 rounded-xl transition-colors shadow-sm flex items-center gap-2"
             >
               {isSaving && <Loader2 size={16} className="animate-spin" />}
-              Guardar
+              Salvar
             </button>
           </div>
         </form>
@@ -155,9 +157,10 @@ function CardFormModal({ card, onSave, onClose, showToast }) {
 
 // Registro do pagamento da fatura. O valor vem preenchido com o que falta pagar,
 // mas é editável: pagar menos deixa a fatura como parcial, com o saldo restante à vista.
-function PayInvoiceModal({ invoice, ym, onConfirm, onClose }) {
+function PayInvoiceModal({ invoice, ym, accounts = [], onConfirm, onClose }) {
   const [amount, setAmount] = useState(invoice.remaining.toFixed(2));
   const [date, setDate] = useState(invoice.dueDate);
+  const [accountId, setAccountId] = useState(defaultAccount(accounts)?.id || null);
   const [isSaving, setIsSaving] = useState(false);
 
   const valor = parseFloat(amount) || 0;
@@ -168,7 +171,7 @@ function PayInvoiceModal({ invoice, ym, onConfirm, onClose }) {
     if (valor <= 0) return;
     setIsSaving(true);
     try {
-      await onConfirm(valor, date);
+      await onConfirm(valor, date, accountId);
     } finally {
       setIsSaving(false);
     }
@@ -226,6 +229,13 @@ function PayInvoiceModal({ invoice, ym, onConfirm, onClose }) {
             <input type="date" required value={date} onChange={(e) => setDate(e.target.value)} className={inputClass} />
           </div>
 
+          {accounts.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <label className="text-sm font-medium text-slate-600">Pago com a conta</label>
+              <AccountSelect accounts={accounts} value={accountId} onChange={(e) => setAccountId(e.target.value)} className={inputClass} />
+            </div>
+          )}
+
           <div className="flex justify-end gap-3 mt-1">
             <button type="button" onClick={onClose} className="py-2.5 px-5 rounded-xl text-sm font-medium text-slate-500 hover:bg-slate-50">
               Cancelar
@@ -245,7 +255,7 @@ function PayInvoiceModal({ invoice, ym, onConfirm, onClose }) {
 }
 
 export default function CardsView({
-  cards, saveCard, deleteCard,
+  cards, accounts = [], saveCard, deleteCard,
   transactions, addTransactions, deleteTransaction,
   currentMonthYear, showToast, requestConfirm
 }) {
@@ -318,7 +328,7 @@ export default function CardsView({
     });
   };
 
-  const handleConfirmPayment = async (invoice, valor, data) => {
+  const handleConfirmPayment = async (invoice, valor, data, accountId) => {
     try {
       await addTransactions([{
         id: crypto.randomUUID(),
@@ -333,12 +343,15 @@ export default function CardsView({
         groupId: null,
         isInvoicePayment: true,
         isRefund: false,
+        accountId: accountId || null,
+        isPending: false,
+        paidDate: null,
         createdAt: new Date().toISOString()
       }]);
-      showToast('Pagamento registado!', 'success');
+      showToast('Pagamento registrado!', 'success');
       setPayCardId(null);
     } catch {
-      showToast('Erro ao registar o pagamento.', 'error');
+      showToast('Erro ao registrar o pagamento.', 'error');
     }
   };
 
@@ -349,7 +362,7 @@ export default function CardsView({
     requestConfirm({
       title: 'Anular pagamento da fatura?',
       message: restantes > 0
-        ? `Será apagado o pagamento de ${formatCurrency(ultimo.amount)} de ${formatDate(ultimo.date)}. Os outros ${restantes} pagamento(s) desta fatura continuam registados.`
+        ? `Será apagado o pagamento de ${formatCurrency(ultimo.amount)} de ${formatDate(ultimo.date)}. Os outros ${restantes} pagamento(s) desta fatura continuam registrados.`
         : `O lançamento de ${formatCurrency(ultimo.amount)} correspondente ao pagamento será apagado.`,
       options: [{ label: 'Anular pagamento', value: 'undo', style: 'danger' }],
       onSelect: async () => {
@@ -573,7 +586,7 @@ export default function CardsView({
                         <div key={p.id} className="px-4 py-2.5 flex justify-between items-center text-sm bg-emerald-50/40">
                           <div className="flex items-center gap-3 min-w-0">
                             <span className="text-slate-400 text-xs whitespace-nowrap">{formatDate(p.date)}</span>
-                            <span className="font-medium text-emerald-700 truncate">Pagamento registado</span>
+                            <span className="font-medium text-emerald-700 truncate">Pagamento registrado</span>
                           </div>
                           <span className="font-bold text-emerald-700 whitespace-nowrap pl-3">- {formatCurrency(p.amount)}</span>
                         </div>
@@ -612,7 +625,8 @@ export default function CardsView({
           key={payingInvoice.card.id}
           invoice={payingInvoice}
           ym={currentMonthYear}
-          onConfirm={(valor, data) => handleConfirmPayment(payingInvoice, valor, data)}
+          accounts={accounts}
+          onConfirm={(valor, data, accountId) => handleConfirmPayment(payingInvoice, valor, data, accountId)}
           onClose={() => setPayCardId(null)}
         />
       )}

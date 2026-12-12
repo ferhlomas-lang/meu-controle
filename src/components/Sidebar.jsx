@@ -1,8 +1,9 @@
-import { LayoutDashboard, List, CreditCard, Wallet, LogOut, Settings } from 'lucide-react';
+import { LayoutDashboard, List, CreditCard, Wallet, LogOut, Settings, Landmark } from 'lucide-react';
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', shortLabel: 'Início', icon: LayoutDashboard },
   { id: 'transactions', label: 'Lançamentos', shortLabel: 'Lançamentos', icon: List },
+  { id: 'accounts', label: 'Contas e Saldos', shortLabel: 'Contas', icon: Landmark },
   { id: 'cards', label: 'Cartões e Faturas', shortLabel: 'Cartões', icon: CreditCard },
   { id: 'settings', label: 'Configurações', shortLabel: 'Ajustes', icon: Settings }
 ];
@@ -46,7 +47,7 @@ export default function Sidebar({ activeTab, onTabChange, user, onLogout }) {
             )}
             <div className="flex flex-col">
               <span className="text-sm font-medium text-white truncate w-24">
-                {user?.displayName || 'Utilizador'}
+                {user?.displayName || 'Usuário'}
               </span>
               <div className="flex items-center gap-1.5">
                 <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></div>
@@ -57,7 +58,7 @@ export default function Sidebar({ activeTab, onTabChange, user, onLogout }) {
           <button
             onClick={onLogout}
             className="p-2 text-slate-400 hover:text-red-400 hover:bg-slate-800 rounded-lg transition-colors"
-            title="Terminar Sessão"
+            title="Sair"
           >
             <LogOut size={18} />
           </button>
@@ -83,7 +84,7 @@ export default function Sidebar({ activeTab, onTabChange, user, onLogout }) {
           <button
             onClick={onLogout}
             className="p-2 text-slate-400 hover:text-red-400 rounded-lg transition-colors"
-            title="Terminar Sessão"
+            title="Sair"
           >
             <LogOut size={18} />
           </button>

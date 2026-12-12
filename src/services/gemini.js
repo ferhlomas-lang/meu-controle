@@ -101,8 +101,11 @@ const callGemini = (payload) =>
 
 export const generateInsights = async ({ incomes, expenses, summary }) => {
   const prompt = `Você é um consultor financeiro. Analise este resumo financeiro de um mês:
-  Entradas: ${incomes}. Saídas: ${expenses}.
-  Transações: ${summary || "Nenhuma transação registada ainda."}.
+  Entradas: R$ ${incomes}. Saídas de caixa: R$ ${expenses}.
+  Observação: as saídas de caixa não incluem compras no cartão de crédito; essas compras
+  saem do caixa quando a fatura é paga (lançamento "pagamento de fatura"). Não conte a
+  mesma despesa duas vezes.
+  Transações: ${summary || "Nenhuma transação registrada ainda."}.
   Forneça 3 dicas curtas, práticas e motivadoras em português do Brasil sobre como melhorar a saúde financeira com base nestes dados. Formate em tópicos curtos.`;
 
   const payload = {

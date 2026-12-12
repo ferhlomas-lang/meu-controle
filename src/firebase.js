@@ -25,7 +25,7 @@ export const db = initializeFirestore(app, {
 // Cloud Functions (usadas como proxy seguro para a IA, guardando a chave no servidor)
 export const functions = getFunctions(app, 'southamerica-east1');
 
-// Caminho da base de dados por utilizador.
+// Caminho da base de dados por usuário.
 // Precisa bater exatamente com o match de firestore.rules — qualquer outro caminho
 // resulta em permissão negada.
 export const getDbPath = (userId, collectionName = 'transactions') =>

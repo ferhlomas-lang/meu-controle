@@ -1,15 +1,20 @@
 import { useState, useRef, useCallback, useMemo } from 'react';
-import { Loader2, FileText, FileSpreadsheet, RefreshCw } from 'lucide-react';
+import { Loader2, FileText, FileSpreadsheet, RefreshCw, Receipt } from 'lucide-react';
 
 import { TYPES, PAYMENT_METHODS } from './constants';
 import { currentMonthISO, formatDate } from './utils/format';
 import { MODELO_HEADERS, downloadText } from './utils/csv';
 import { findMigratable, migrateCategory } from './utils/migration';
+import { legacyFutureBills } from './utils/bills';
+import { toWrites, COLECOES } from './utils/backup';
+import { setDocsInBatches } from './utils/firestore';
+import { getDbPath } from './firebase';
 import { useAuth } from './hooks/useAuth';
 import { useTransactions } from './hooks/useTransactions';
 import { useCards } from './hooks/useCards';
 import { useCategories } from './hooks/useCategories';
 import { useBudgets } from './hooks/useBudgets';
+import { useAccounts } from './hooks/useAccounts';
 
 import Login from './components/Login';
 import Sidebar from './components/Sidebar';
@@ -18,6 +23,8 @@ import TransactionForm from './components/TransactionForm';
 import TransactionTable from './components/TransactionTable';
 import EditTransactionModal from './components/EditTransactionModal';
 import CardsView from './components/CardsView';
+import AccountsView from './components/AccountsView';
+import PayBillModal from './components/PayBillModal';
 import SettingsView from './components/SettingsView';
 import Toast from './components/Toast';
 import ConfirmDialog from './components/ConfirmDialog';
@@ -25,6 +32,7 @@ import ConfirmDialog from './components/ConfirmDialog';
 const TAB_TITLES = {
   dashboard: 'Visão Geral',
   transactions: 'Gestão de Lançamentos',
+  accounts: 'Contas e Saldos',
   cards: 'Cartões e Faturas',
   settings: 'Configurações'
 };
@@ -43,9 +51,14 @@ export default function App() {
     customCategories, categoriesByType, addCategory, removeCategory, deleteAllCategories
   } = useCategories(user);
   const { budgets, saveBudget, deleteAllBudgets } = useBudgets(user);
+  const {
+    accounts, transfers, saveAccount, deleteAccount, saveTransfer, deleteTransfer, deleteAllAccounts
+  } = useAccounts(user);
 
   // Lançamentos com categorias antigas (detalhadas) que podem ser convertidos
   const migratable = useMemo(() => findMigratable(transactions), [transactions]);
+  // Saídas futuras lançadas antes de existir o status "a pagar"
+  const futurasSemStatus = useMemo(() => legacyFutureBills(transactions), [transactions]);
 
   // Vem dos avisos do painel: abre a aba Cartões já no mês da fatura avisada
   const verFatura = useCallback((invoiceYM) => {
@@ -70,6 +83,59 @@ export default function App() {
 
   // --- Edição ---
   const [editingTx, setEditingTx] = useState(null);
+
+  // --- Pagamento de conta a pagar ---
+  const [payingBill, setPayingBill] = useState(null);
+  const handlePayBill = async ({ amount, paidDate, accountId }) => {
+    try {
+      await updateTransaction(payingBill.id, { amount, paidDate, accountId, isPending: false });
+      showToast('Conta marcada como paga!', 'success');
+      setPayingBill(null);
+    } catch (error) {
+      console.error('Erro ao pagar conta:', error);
+      showToast('Erro ao registrar o pagamento.', 'error');
+    }
+  };
+
+  // --- Saídas futuras antigas → contas a pagar ---
+  const handleConvertFutureBills = () => {
+    requestConfirm({
+      title: 'Marcar saídas futuras como "a pagar"?',
+      message: `${futurasSemStatus.length} saída(s) com data futura foram lançadas antes de existir o status de pagamento. ` +
+        'Hoje elas contariam como pagas sozinhas quando a data chegasse. Marcando como "a pagar", ' +
+        'elas aparecem em Contas a Vencer até você confirmar cada pagamento.',
+      options: [
+        { label: 'Marcar como a pagar', value: 'pending', style: 'primary' },
+        { label: 'Deixar como estão (pagas na data)', value: 'paid', style: 'neutral' }
+      ],
+      onSelect: async (value) => {
+        try {
+          const updated = futurasSemStatus.map(t => ({ ...t, isPending: value === 'pending' }));
+          for (let i = 0; i < updated.length; i += 400) {
+            await addTransactions(updated.slice(i, i + 400));
+          }
+          showToast(value === 'pending' ? `${updated.length} conta(s) marcada(s) como a pagar.` : 'Pronto, nada mudou nas datas.', 'success');
+        } catch (error) {
+          console.error('Erro ao converter saídas futuras:', error);
+          showToast('Erro ao atualizar os lançamentos.', 'error');
+        }
+      }
+    });
+  };
+
+  // --- Restauração de backup completo ---
+  const handleRestoreBackup = async (data, onProgress) => {
+    const writes = toWrites(data);
+    let total = 0;
+    for (const { key, label } of COLECOES) {
+      const docs = writes[key];
+      if (docs.length === 0) continue;
+      await setDocsInBatches(getDbPath(user.uid, key), docs, (feitos, de) =>
+        onProgress(`Restaurando ${label}: ${feitos} de ${de}...`));
+      total += docs.length;
+    }
+    return total;
+  };
 
   // --- Exclusão com confirmação (e opção de grupo) ---
   const handleDeleteRequest = (tx) => {
@@ -164,7 +230,7 @@ export default function App() {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center text-slate-500">
         <Loader2 size={40} className="animate-spin text-emerald-500 mb-4" />
-        <p className="font-medium">A conectar à sua conta segura...</p>
+        <p className="font-medium">Conectando à sua conta segura...</p>
       </div>
     );
   }
@@ -214,6 +280,10 @@ export default function App() {
             saidaCategories={categoriesByType[TYPES.SAIDA]}
             showToast={showToast}
             onVerFaturas={verFatura}
+            accounts={accounts}
+            transfers={transfers}
+            onVerContas={() => setActiveTab('accounts')}
+            onPayBill={setPayingBill}
           />
         )}
 
@@ -234,8 +304,24 @@ export default function App() {
                 </button>
               </div>
             )}
+            {futurasSemStatus.length > 0 && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-sky-50 border border-sky-200 rounded-2xl px-5 py-4 print:hidden">
+                <p className="text-sm text-sky-800">
+                  <strong>{futurasSemStatus.length} saída(s) com data futura</strong> foram lançadas antes de existir
+                  o status "a pagar". Quer que elas apareçam como contas a pagar até você confirmar o pagamento?
+                </p>
+                <button
+                  onClick={handleConvertFutureBills}
+                  className="bg-sky-600 hover:bg-sky-700 text-white text-sm font-medium py-2 px-4 rounded-xl transition-colors shadow-sm flex items-center gap-2 whitespace-nowrap self-start sm:self-auto"
+                >
+                  <Receipt size={14} />
+                  Revisar
+                </button>
+              </div>
+            )}
             <TransactionForm
               cards={cards}
+              accounts={accounts}
               addTransactions={addTransactions}
               showToast={showToast}
               categories={categoriesByType}
@@ -246,6 +332,8 @@ export default function App() {
             <TransactionTable
               transactions={transactions}
               cards={cards}
+              accounts={accounts}
+              onPayBill={setPayingBill}
               currentMonthYear={currentMonthYear}
               onEdit={setEditingTx}
               onDelete={handleDeleteRequest}
@@ -253,9 +341,25 @@ export default function App() {
           </div>
         )}
 
+        {activeTab === 'accounts' && (
+          <AccountsView
+            accounts={accounts}
+            transfers={transfers}
+            transactions={transactions}
+            cards={cards}
+            saveAccount={saveAccount}
+            deleteAccount={deleteAccount}
+            saveTransfer={saveTransfer}
+            deleteTransfer={deleteTransfer}
+            showToast={showToast}
+            requestConfirm={requestConfirm}
+          />
+        )}
+
         {activeTab === 'cards' && (
           <CardsView
             cards={cards}
+            accounts={accounts}
             saveCard={saveCard}
             deleteCard={deleteCard}
             transactions={transactions}
@@ -276,11 +380,15 @@ export default function App() {
             removeCategory={removeCategory}
             transactions={transactions}
             budgets={budgets}
+            accounts={accounts}
+            transfers={transfers}
             addTransactions={addTransactions}
             deleteAllTransactions={deleteAllTransactions}
             deleteAllCards={deleteAllCards}
             deleteAllCategories={deleteAllCategories}
             deleteAllBudgets={deleteAllBudgets}
+            deleteAllAccounts={deleteAllAccounts}
+            onRestoreBackup={handleRestoreBackup}
             onExportCSV={handleExportCSV}
             showToast={showToast}
             requestConfirm={requestConfirm}
@@ -292,10 +400,21 @@ export default function App() {
         <EditTransactionModal
           tx={editingTx}
           cards={cards}
+          accounts={accounts}
           categories={categoriesByType}
           onSave={updateTransaction}
           onClose={() => setEditingTx(null)}
           showToast={showToast}
+        />
+      )}
+
+      {payingBill && (
+        <PayBillModal
+          key={payingBill.id}
+          tx={payingBill}
+          accounts={accounts}
+          onConfirm={handlePayBill}
+          onClose={() => setPayingBill(null)}
         />
       )}
 

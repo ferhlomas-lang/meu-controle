@@ -318,9 +318,13 @@ export const buildTemplateCSV = (categoriesByType, cards = []) => {
 };
 
 // Dispara o download de um texto como arquivo
-export const downloadText = (filename, content) => {
-  const BOM = '\uFEFF';   // garante acentos corretos no Excel
-  const blob = new Blob([BOM + content], { type: 'text/csv;charset=utf-8;' });
+// Sem `mime`, é a planilha CSV (com BOM, para o Excel acertar os acentos).
+// Com `mime` (ex.: o backup em JSON), grava o texto puro, sem BOM.
+export const downloadText = (filename, content, mime) => {
+  const BOM = '\uFEFF';
+  const blob = mime
+    ? new Blob([content], { type: `${mime};charset=utf-8` })
+    : new Blob([BOM + content], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;

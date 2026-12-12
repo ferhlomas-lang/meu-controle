@@ -1,7 +1,9 @@
 # FinControl — contexto do projeto
 
 App pessoal de controle financeiro. React 19 + Vite + Tailwind 4, Firebase (Auth Google,
-Firestore, Cloud Functions), publicado no Firebase Hosting. Interface toda em português.
+Firestore, Cloud Functions). O site (estáticos) fica no **Netlify**; Firestore, Auth e a
+Cloud Function da IA ficam no Firebase. Interface toda em **português do Brasil** (já houve
+textos em português de Portugal — "Utilizador", "registo", "A carregar…" — não reintroduza).
 
 Comandos: `npm run dev` · `npm test` · `npm run lint` · `npm run build`
 
@@ -34,6 +36,19 @@ mexer, leia `src/utils/invoice.js` inteiro.
 7. **Todo o histórico é carregado em memória** (`onSnapshot` sem `where`). É proposital:
    o cálculo de limite e as parcelas futuras precisam do histórico inteiro. Se um dia for
    preciso paginar, o limite terá que ser calculado de outra forma.
+8. **Saldo de conta parte de um valor conhecido numa data.** `initialBalance` é o saldo
+   "no fim do dia" `balanceDate`; só entra no saldo o que tem data efetiva DEPOIS disso
+   (`accountBalances()` em `src/utils/accounts.js`). Não some o histórico inteiro: o usuário
+   calibra pelo extrato e recalibra editando a conta.
+9. **Compra no cartão não mexe no saldo da conta** — mesma lógica da regra 1: quem mexe é o
+   lançamento de pagamento da fatura, que tem `accountId`.
+10. **Lançamento sem `accountId` (ou de conta excluída) conta na conta principal.** É o que
+    permite ligar as contas sem migrar o histórico. `resolveAccountId()`.
+11. **Transferência entre contas NÃO é lançamento.** Fica em `users/{uid}/transfers`. Se
+    virasse lançamento entraria nas somas de entradas/saídas e o dinheiro apareceria como gasto.
+12. **Conta a pagar pendente (`isPending === true`) não mexe no saldo, mas continua nas
+    Saídas do mês** (é compromisso do mês; o Painel mostra "Ainda a pagar" à parte).
+    `isPending` ausente = lançamento antigo = paga. Data efetiva = `paidDate || date`.
 
 ## Campos de um lançamento (`users/{uid}/transactions`)
 
@@ -48,10 +63,22 @@ groupId         agrupa parcelas de um mesmo lançamento parcelado/recorrente
 recurrenceType  'installment' | 'fixed' | null — como o grupo foi criado. Sem isso é
                 impossível distinguir um parcelamento de uma assinatura depois do fato,
                 porque os dois repetem a mesma descrição e o mesmo valor todo mês.
+accountId       conta bancária (lançamentos em dinheiro e pagamento de fatura), ou null
+isPending       true = conta a pagar ainda não paga (só saída em dinheiro); ausente = antigo
+paidDate        'YYYY-MM-DD' em que a conta foi paga, quando difere da data do lançamento
 ```
+
+Todo lançamento novo grava `accountId`, `isPending` e `paidDate` explicitamente (nunca
+`undefined` — o Firestore recusa). `legacyFutureBills()` acha as saídas futuras antigas,
+sem `isPending`, e o app oferece convertê-las num aviso na aba Lançamentos.
 
 Cartão (`users/{uid}/cards`): `name`, `closingDay`, `dueDay`, `limit`, `color`,
 `closingDayIncluded` (se a compra feita NO dia do fechamento entra nesta fatura ou na seguinte).
+
+Conta (`users/{uid}/accounts`): `name`, `kind` ('corrente'|'poupanca'|'carteira'|'outra'),
+`initialBalance`, `balanceDate`, `color`, `isDefault` (só uma; `saveAccount` desmarca as outras
+no mesmo lote). Transferência (`users/{uid}/transfers`): `date`, `amount`, `fromAccountId`,
+`toAccountId`, `description`.
 
 ## Estado do trabalho — 26/08/2026
 
@@ -101,7 +128,7 @@ Decisões que valem conhecer antes de mexer:
 - **A projeção mostra o que FALTA pagar**, não o total da fatura — pagamento parcial já
   aparece descontado.
 - **Os avisos são só dentro do app.** Push de verdade exigiria Firebase Cloud Messaging,
-  uma função agendada e o plano Blaze; foi decidido não fazer. Janelas padrão: fecha em até
+  uma função agendada, service worker de mensagens e token por aparelho (no iPhone, só com o app na Tela de Início); foi decidido não fazer pela complexidade — o custo seria de centavos, o projeto já está no Blaze. Janelas padrão: fecha em até
   3 dias, vence em até 5 dias, e qualquer fatura vencida com saldo.
 - **A impressão de uma fatura** monta um bloco `#fatura-impressao` no fim do `<body>` por
   portal e põe a classe `imprimindo-fatura` no `<body>`; o CSS em `src/index.css` esconde o
@@ -114,19 +141,17 @@ Decisões que valem conhecer antes de mexer:
 Verificado: `npm test` 106 testes passando (5 arquivos), `npm run lint` limpo,
 `npm run build` OK.
 
-## O que falta: publicar
+## Publicação
 
-```powershell
-npm run build
-$env:FUNCTIONS_DISCOVERY_TIMEOUT=120
-firebase deploy --only functions,firestore:rules,hosting
-```
+Publicado e funcionando (confirmado pelo usuário em 12/12/2026): site no Netlify, functions e
+regras no Firebase. Para publicar só o site: `npm run build` e arrastar `dist` no Netlify — ou,
+se o repositório já estiver ligado ao Netlify pelo GitHub, basta `git push`.
+Functions/regras: `firebase deploy --only functions,firestore:rules` (sem `hosting`).
 
 Sobre o erro `Cannot determine backend specification. Timeout after 10000`: **não é o
 código**. Num `npm ci` limpo, `functions/index.js` carrega em ~195ms. O timeout de 10s do
-CLI está estourando por causa do ambiente Windows. Se o `FUNCTIONS_DISCOVERY_TIMEOUT` não
-resolver, reinstale `functions/node_modules` (`rm -r node_modules; npm ci`) e adicione uma
-exclusão do Windows Defender para a pasta do projeto.
+CLI está estourando por causa do ambiente Windows. Use `$env:FUNCTIONS_DISCOVERY_TIMEOUT=120`;
+se não resolver, reinstale `functions/node_modules` e exclua a pasta do Windows Defender.
 
 ### Testar antes de publicar
 
@@ -142,8 +167,42 @@ O que mais vale conferir no `npm run dev`, porque mexe em dinheiro:
 5. Clicar numa barra da projeção → abre a lista de faturas daquele mês.
 6. Imprimir uma fatura → a prévia mostra só a fatura, sem o resto do app.
 
+## Terceira rodada — 12/12/2026
+
+| Melhoria | Onde | Cálculo |
+|---|---|---|
+| Contas bancárias e saldo | Aba **Contas** (`AccountsView`), resumo no Painel (`AccountsSummary`) | `accountBalances()`, `monthEndForecast()` em `utils/accounts.js` |
+| Transferências entre contas | Botão "Transferir" na aba Contas | coleção `transfers` |
+| Conta escolhida no lançamento e no pagamento de fatura | `PaymentTargetSelect` / `AccountSelect` (`AccountPicker.jsx`) | `utils/paymentTarget.js` |
+| Contas a pagar com status | "Contas a Vencer", tabela (filtro "Contas a pagar"), `PayBillModal` | `utils/bills.js` |
+| Backup completo (.json) com restauração | Configurações | `utils/backup.js`, `setDocsInBatches()` |
+| Textos em PT-BR e insights da IA com tipos rotulados | vários | — |
+
+Decisões:
+- **Previsão do fim do mês** = saldo hoje + entradas até o fim do mês − saídas até o fim do
+  mês (pagas ou não) − pendentes vencidas − o que falta das faturas que vencem no mês
+  (`forecastByDueMonth(…, 1)`). Pagamento de fatura agendado entra nas saídas e já sai do
+  saldo da fatura, então não conta duas vezes (há teste para isso).
+- **Restaurar backup grava por id** (cria ou substitui) e não apaga nada. Um item inválido
+  recusa o arquivo inteiro. Orçamentos usam a categoria como id e não guardam `id` dentro.
+- Nada disso exigiu mudar `firestore.rules` (os limites de formato continuam valendo:
+  lançamento tem 17 campos, teto é 24) nem `functions/`.
+
+Verificado: 133 testes (7 arquivos), lint limpo, build OK, e um teste de renderização de
+todas as telas alteradas com dados de exemplo (feito fora do repositório).
+
+### Conferir no `npm run dev` (mexe em dinheiro)
+
+1. Cadastrar a primeira conta → ela vira principal e os lançamentos antigos passam a contar nela.
+2. Lançar uma saída com data futura → nasce "a pagar", aparece em Contas a Vencer e não
+   desconta do saldo; marcar como paga com outro valor e outra data → saldo cai na data do pagamento.
+3. Pagar fatura escolhendo a conta → o saldo daquela conta cai.
+4. Transferir entre contas → total não muda; Entradas/Saídas do Painel não mudam.
+5. Baixar backup, restaurar o mesmo arquivo → nada duplica.
+
 ## Ideias ainda não implementadas
 
-Push de verdade (exige Blaze + Cloud Messaging + função agendada); orçamento por cartão;
-exportar a projeção para planilha; comparar assinaturas com o mês anterior para avisar de
-reajuste.
+Push de verdade (exige Cloud Messaging + função agendada; o projeto já está no Blaze — o
+obstáculo é complexidade, não custo); orçamento por cartão; exportar a projeção para planilha;
+comparar assinaturas com o mês anterior para avisar de reajuste; metas de economia; filtros
+por cartão/categoria no histórico; indicador "Sincronizado" que reflita o estado real.

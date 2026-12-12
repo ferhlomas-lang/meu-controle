@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import {
   ArrowDownCircle, ArrowUpCircle, PiggyBank, TrendingUp, TrendingDown,
-  Sparkles, Loader2, Bot, CreditCard
+  Sparkles, Loader2, Bot, CreditCard, Receipt
 } from 'lucide-react';
 import { TYPES, PAYMENT_METHODS, PIE_COLORS } from '../constants';
 import { formatCurrency, MONTH_NAMES_SHORT } from '../utils/format';
@@ -12,6 +12,7 @@ import BudgetSection from './BudgetSection';
 import BestCard from './BestCard';
 import CardAlerts from './CardAlerts';
 import InvoiceForecast from './InvoiceForecast';
+import AccountsSummary from './AccountsSummary';
 
 const isCredit = (t) => t.paymentMethod === PAYMENT_METHODS.CREDIT;
 
@@ -30,8 +31,8 @@ function DeltaBadge({ current, previous, invert = false }) {
 }
 
 export default function Dashboard({
-  transactions, currentMonthYear, cards,
-  budgets, saveBudget, saidaCategories, showToast, onVerFaturas
+  transactions, currentMonthYear, cards, accounts = [], transfers = [],
+  budgets, saveBudget, saidaCategories, showToast, onVerFaturas, onVerContas, onPayBill
 }) {
   const [insights, setInsights] = useState("");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -43,6 +44,11 @@ export default function Dashboard({
     const incomes = monthTx.filter(t => t.type === TYPES.ENTRADA).reduce((acc, t) => acc + t.amount, 0);
     const expenses = monthTx.filter(t => t.type === TYPES.SAIDA && !isCredit(t)).reduce((acc, t) => acc + signedAmount(t), 0);
     const superavit = round2(incomes - expenses);
+    // Parte das saídas do mês que ainda não foi paga. Continua contando nas Saídas (é
+    // compromisso do mês); só é destacada para não parecer que o dinheiro já saiu.
+    const pendingThisMonth = monthTx
+      .filter(t => t.type === TYPES.SAIDA && !isCredit(t) && t.isPending === true)
+      .reduce((acc, t) => acc + t.amount, 0);
 
     // Compras no crédito que cairão na fatura deste mês (estornos abatem)
     const creditThisInvoice = transactions
@@ -59,7 +65,7 @@ export default function Dashboard({
     const prevExpenses = prevTx.filter(t => t.type === TYPES.SAIDA && !isCredit(t)).reduce((acc, t) => acc + signedAmount(t), 0);
 
     return {
-      incomes, expenses, superavit, creditThisInvoice,
+      incomes, expenses, superavit, creditThisInvoice, pendingThisMonth,
       totalInvestments: totalInvested - totalWithdrawn,
       prevIncomes, prevExpenses
     };
@@ -128,7 +134,23 @@ export default function Dashboard({
     setIsAnalyzing(true);
     setInsights("");
     const monthTx = transactions.filter(t => t.date?.startsWith(currentMonthYear));
-    const summary = monthTx.map(t => `${t.type === TYPES.ENTRADA ? '+' : '-'}${t.amount} (${t.category}): ${t.description}`).join(', ');
+    // Rótulo explícito por tipo: antes tudo que não era entrada ia com "-", e um
+    // resgate de investimento (dinheiro que volta) chegava à IA como gasto.
+    const ROTULO = {
+      [TYPES.ENTRADA]: 'entrada',
+      [TYPES.SAIDA]: 'saída',
+      [TYPES.INVESTIMENTO]: 'aplicação em investimento',
+      [TYPES.RESGATE]: 'resgate de investimento'
+    };
+    const summary = monthTx.map(t => {
+      const extras = [
+        isCredit(t) ? 'no cartão de crédito' : null,
+        t.isRefund ? 'estorno' : null,
+        t.isInvoicePayment ? 'pagamento de fatura' : null,
+        t.isPending ? 'ainda não paga' : null
+      ].filter(Boolean).join(', ');
+      return `${ROTULO[t.type] || t.type} R$ ${t.amount} (${t.category}${extras ? `; ${extras}` : ''}): ${t.description}`;
+    }).join(' | ');
     try {
       const text = await generateInsights({ incomes: stats.incomes, expenses: stats.expenses, summary });
       setInsights(text || "Não foi possível gerar insights no momento.");
@@ -142,6 +164,11 @@ export default function Dashboard({
   return (
     <div className="space-y-6">
       <CardAlerts transactions={transactions} cards={cards} onVerFaturas={onVerFaturas} />
+
+      <AccountsSummary
+        accounts={accounts} transactions={transactions} transfers={transfers} cards={cards}
+        onVerContas={onVerContas}
+      />
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6">
         <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 flex flex-col">
@@ -169,6 +196,11 @@ export default function Dashboard({
           {stats.creditThisInvoice > 0 && (
             <p className="text-xs text-slate-400 mt-1 flex items-center gap-1">
               <CreditCard size={12} /> Fatura do mês: {formatCurrency(stats.creditThisInvoice)}
+            </p>
+          )}
+          {stats.pendingThisMonth > 0.005 && (
+            <p className="text-xs text-amber-600 mt-1 flex items-center gap-1">
+              <Receipt size={12} /> Ainda a pagar: {formatCurrency(stats.pendingThisMonth)}
             </p>
           )}
         </div>
@@ -286,7 +318,7 @@ export default function Dashboard({
             </div>
           ) : (
             <div className="flex-1 flex items-center justify-center text-slate-400 italic text-sm text-center">
-              Nenhuma saída registada<br />neste mês.
+              Nenhuma saída registrada<br />neste mês.
             </div>
           )}
         </div>
@@ -295,7 +327,7 @@ export default function Dashboard({
       {/* Melhor Cartão, Contas a Vencer e Orçamentos */}
       <div className={`grid grid-cols-1 gap-4 md:gap-6 ${cards.length > 0 ? 'lg:grid-cols-3' : 'lg:grid-cols-2'}`}>
         <BestCard cards={cards} transactions={transactions} />
-        <UpcomingBills transactions={transactions} cards={cards} />
+        <UpcomingBills transactions={transactions} cards={cards} onPayBill={onPayBill} />
         <BudgetSection
           transactions={transactions}
           currentMonthYear={currentMonthYear}
@@ -324,7 +356,7 @@ export default function Dashboard({
             className="bg-indigo-500 hover:bg-indigo-600 disabled:bg-slate-700 text-white text-sm font-medium py-2 px-4 rounded-xl transition-colors shadow-sm flex items-center gap-2"
           >
             {isAnalyzing ? (
-              <><Loader2 size={16} className="animate-spin" /> A analisar os dados...</>
+              <><Loader2 size={16} className="animate-spin" /> Analisando os dados...</>
             ) : (
               <>Gerar Insights ✨</>
             )}
