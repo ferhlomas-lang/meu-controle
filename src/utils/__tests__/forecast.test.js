@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { forecastByDueMonth, creditSummary, cardAlerts } from '../forecast';
+import { forecastByDueMonth, creditSummary, cardAlerts, invoicesDueByMonth } from '../forecast';
 import { TYPES, PAYMENT_METHODS } from '../../constants';
 
 const compra = (over = {}) => ({
@@ -187,5 +187,49 @@ describe('cardAlerts', () => {
 
   it('sem cartões, sem avisos', () => {
     expect(cardAlerts([], [])).toEqual([]);
+  });
+});
+
+describe('invoicesDueByMonth (faturas previstas nas Saídas)', () => {
+  it('põe o que falta de cada fatura no mês em que vence, do mês atual em diante', () => {
+    const txs = [
+      compra({ amount: 300, invoiceMonth: '2026-09' }),   // vence 15/09
+      compra({ amount: 200, invoiceMonth: '2026-10' }),   // vence 15/10
+      compra({ amount: 100, invoiceMonth: '2026-12' })    // vence 15/12
+    ];
+    const m = invoicesDueByMonth(txs, [cartao()], '2026-12');
+    expect(m.get('2026-09')).toBe(300);
+    expect(m.get('2026-10')).toBe(200);
+    expect(m.has('2026-11')).toBe(false);
+    expect(m.get('2026-12')).toBe(100);
+  });
+
+  it('desconta o que já foi pago, para não somar duas vezes nas Saídas', () => {
+    const txs = [
+      compra({ amount: 300, invoiceMonth: '2026-10' }),
+      pagamento({ amount: 120, invoiceMonth: '2026-10', date: '2026-09-28' })  // adiantado
+    ];
+    // Os 120 já contam nas Saídas de setembro (pela data); outubro prevê só o resto
+    expect(invoicesDueByMonth(txs, [cartao()], '2026-10').get('2026-10')).toBe(180);
+  });
+
+  it('fatura paga por inteiro não aparece', () => {
+    const txs = [compra({ amount: 300, invoiceMonth: '2026-10' }), pagamento({ amount: 300, invoiceMonth: '2026-10' })];
+    expect(invoicesDueByMonth(txs, [cartao()], '2026-10').size).toBe(0);
+  });
+
+  it('fatura vencida e não paga entra no mês atual', () => {
+    const txs = [compra({ amount: 90, invoiceMonth: '2026-08' })];   // venceu 15/08
+    expect(invoicesDueByMonth(txs, [cartao()], '2026-09').get('2026-09')).toBe(90);
+  });
+
+  it('mês passado ou sem cartões: nada previsto', () => {
+    expect(invoicesDueByMonth([compra()], [cartao()], '2026-08').size).toBe(0);
+    expect(invoicesDueByMonth([compra()], [], '2026-12').size).toBe(0);
+  });
+
+  it('alcança meses distantes (parcelas de um ano)', () => {
+    const txs = [compra({ amount: 50, invoiceMonth: '2027-08' })];   // vence 15/08/2027
+    expect(invoicesDueByMonth(txs, [cartao()], '2027-08').get('2027-08')).toBe(50);
   });
 });

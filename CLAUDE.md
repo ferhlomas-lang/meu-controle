@@ -15,7 +15,11 @@ mexer, leia `src/utils/invoice.js` inteiro.
 1. **Compra no crédito não é saída de caixa.** No fluxo de caixa do mês (cartões de
    Entradas/Saídas/Superávit e o gráfico anual do `Dashboard`), compras com
    `paymentMethod === 'credit'` são excluídas — só o pagamento da fatura conta como saída.
-   Isso evita contar o mesmo dinheiro duas vezes.
+   Isso evita contar o mesmo dinheiro duas vezes. **Do mês atual em diante** (desde
+   30/12/2026), as Saídas, o Superávit e o gráfico anual somam também o que FALTA pagar das
+   faturas que vencem em cada mês (`invoicesDueByMonth()` em `utils/forecast.js`): total da
+   fatura − pagamentos já lançados, então um pagamento lançado nunca conta duas vezes.
+   Meses passados continuam só com o que foi pago. Fatura vencida e não paga entra no mês atual.
 2. **Gasto por categoria usa outra base.** O gráfico de setores e os orçamentos
    (`BudgetSection`) contam a compra no **mês da fatura** (`invoiceMonth`) e excluem o
    lançamento de pagamento (`isInvoicePayment`). As duas visões respondem perguntas

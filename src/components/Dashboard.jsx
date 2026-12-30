@@ -4,8 +4,9 @@ import {
   Sparkles, Loader2, Bot, CreditCard, Receipt
 } from 'lucide-react';
 import { TYPES, PAYMENT_METHODS, PIE_COLORS } from '../constants';
-import { formatCurrency, MONTH_NAMES_SHORT } from '../utils/format';
+import { formatCurrency, formatMonthYear, MONTH_NAMES_SHORT, currentMonthISO } from '../utils/format';
 import { addMonthsToYM, signedAmount, round2 } from '../utils/invoice';
+import { invoicesDueByMonth } from '../utils/forecast';
 import { generateInsights } from '../services/gemini';
 import UpcomingBills from './UpcomingBills';
 import BudgetSection from './BudgetSection';
@@ -37,12 +38,23 @@ export default function Dashboard({
   const [insights, setInsights] = useState("");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
 
+  // Do mês atual em diante, as Saídas incluem o que falta pagar das faturas que vencem
+  // em cada mês (o pagamento ainda não foi lançado). Meses passados mostram só o que foi
+  // pago de fato. Ver invoicesDueByMonth() — não há dupla contagem.
+  const mesAtual = currentMonthISO();
+  const ehPrevisao = currentMonthYear >= mesAtual;
+
   // Estatísticas do mês (fluxo de caixa: compras no crédito só contam quando a fatura é paga)
   const stats = useMemo(() => {
     const monthTx = transactions.filter(t => t.date?.startsWith(currentMonthYear));
+    const faturas = invoicesDueByMonth(transactions, cards, currentMonthYear);
 
     const incomes = monthTx.filter(t => t.type === TYPES.ENTRADA).reduce((acc, t) => acc + t.amount, 0);
-    const expenses = monthTx.filter(t => t.type === TYPES.SAIDA && !isCredit(t)).reduce((acc, t) => acc + signedAmount(t), 0);
+    const invoicesForecast = faturas.get(currentMonthYear) || 0;
+    const expenses = round2(
+      monthTx.filter(t => t.type === TYPES.SAIDA && !isCredit(t)).reduce((acc, t) => acc + signedAmount(t), 0)
+      + invoicesForecast
+    );
     const superavit = round2(incomes - expenses);
     // Parte das saídas do mês que ainda não foi paga. Continua contando nas Saídas (é
     // compromisso do mês); só é destacada para não parecer que o dinheiro já saiu.
@@ -62,21 +74,23 @@ export default function Dashboard({
     const prevYM = addMonthsToYM(currentMonthYear, -1);
     const prevTx = transactions.filter(t => t.date?.startsWith(prevYM));
     const prevIncomes = prevTx.filter(t => t.type === TYPES.ENTRADA).reduce((acc, t) => acc + t.amount, 0);
-    const prevExpenses = prevTx.filter(t => t.type === TYPES.SAIDA && !isCredit(t)).reduce((acc, t) => acc + signedAmount(t), 0);
+    // Mesma base do mês exibido: se o mês anterior também é atual/futuro, entra a previsão dele
+    const prevExpenses = prevTx.filter(t => t.type === TYPES.SAIDA && !isCredit(t)).reduce((acc, t) => acc + signedAmount(t), 0)
+      + (faturas.get(prevYM) || 0);
 
     return {
-      incomes, expenses, superavit, creditThisInvoice, pendingThisMonth,
+      incomes, expenses, superavit, creditThisInvoice, pendingThisMonth, invoicesForecast,
       totalInvestments: totalInvested - totalWithdrawn,
       prevIncomes, prevExpenses
     };
-  }, [transactions, currentMonthYear]);
+  }, [transactions, cards, currentMonthYear]);
 
   // Gráfico de colunas (ano inteiro, fluxo de caixa).
   // Uma passada só pelo histórico, distribuindo cada lançamento no mês dele — antes eram
   // doze varreduras da lista inteira, uma por coluna do gráfico.
   const chartData = useMemo(() => {
     const year = currentMonthYear.split('-')[0];
-    const meses = MONTH_NAMES_SHORT.map(monthName => ({ monthName, incomes: 0, expenses: 0 }));
+    const meses = MONTH_NAMES_SHORT.map(monthName => ({ monthName, incomes: 0, expenses: 0, faturasPrevistas: 0 }));
 
     transactions.forEach(t => {
       if (!t.date?.startsWith(year)) return;
@@ -86,8 +100,16 @@ export default function Dashboard({
       else if (t.type === TYPES.SAIDA && !isCredit(t)) meses[index].expenses += signedAmount(t);
     });
 
+    // Faturas ainda não pagas, nos meses de vencimento (só do mês atual em diante)
+    invoicesDueByMonth(transactions, cards, `${year}-12`).forEach((valor, ym) => {
+      if (!ym.startsWith(year)) return;
+      const index = Number(ym.slice(5, 7)) - 1;
+      meses[index].expenses += valor;
+      meses[index].faturasPrevistas += valor;
+    });
+
     return meses;
-  }, [transactions, currentMonthYear]);
+  }, [transactions, cards, currentMonthYear]);
 
   const chartMaxValue = Math.max(...chartData.flatMap(d => [d.incomes, d.expenses]), 1000);
 
@@ -188,14 +210,21 @@ export default function Dashboard({
             <div className="p-3 bg-red-100 text-red-600 rounded-xl">
               <ArrowDownCircle size={24} />
             </div>
-            <span className="text-sm font-medium text-slate-400">Mensal</span>
+            <span className={`text-sm font-medium ${ehPrevisao && stats.invoicesForecast > 0 ? 'text-violet-500' : 'text-slate-400'}`}>
+              {ehPrevisao && stats.invoicesForecast > 0 ? 'Com previsão' : 'Mensal'}
+            </span>
           </div>
           <h3 className="text-slate-500 font-medium mb-1">Saídas</h3>
           <p className="text-2xl font-bold text-slate-800">{formatCurrency(stats.expenses)}</p>
           <DeltaBadge current={stats.expenses} previous={stats.prevExpenses} invert />
+          {stats.invoicesForecast > 0 && (
+            <p className="text-xs text-violet-600 mt-1 flex items-center gap-1">
+              <CreditCard size={12} /> Inclui faturas a pagar: {formatCurrency(stats.invoicesForecast)}
+            </p>
+          )}
           {stats.creditThisInvoice > 0 && (
             <p className="text-xs text-slate-400 mt-1 flex items-center gap-1">
-              <CreditCard size={12} /> Fatura do mês: {formatCurrency(stats.creditThisInvoice)}
+              <CreditCard size={12} /> Compras na fatura de {formatMonthYear(currentMonthYear)}: {formatCurrency(stats.creditThisInvoice)}
             </p>
           )}
           {stats.pendingThisMonth > 0.005 && (
@@ -211,7 +240,7 @@ export default function Dashboard({
             <div className={`p-3 rounded-xl ${stats.superavit >= 0 ? 'bg-emerald-100 text-emerald-600' : 'bg-red-100 text-red-600'}`}>
               {stats.superavit >= 0 ? <TrendingUp size={24} /> : <TrendingDown size={24} />}
             </div>
-            <span className="text-sm font-medium text-slate-400">Mensal</span>
+            <span className="text-sm font-medium text-slate-400">{ehPrevisao && stats.invoicesForecast > 0 ? 'Previsto' : 'Mensal'}</span>
           </div>
           <h3 className="text-slate-500 font-medium mb-1">
             {stats.superavit >= 0 ? 'Superávit' : 'Déficit'}
@@ -266,6 +295,7 @@ export default function Dashboard({
                   >
                     <div className="opacity-0 group-hover:opacity-100 absolute -top-14 left-1/2 -translate-x-1/2 bg-slate-800 text-white text-xs py-1 px-2 rounded pointer-events-none whitespace-nowrap transition-opacity z-20">
                       Saída: {formatCurrency(data.expenses)}
+                      {data.faturasPrevistas > 0 && <><br />inclui faturas previstas: {formatCurrency(data.faturasPrevistas)}</>}
                     </div>
                   </div>
                 </div>
@@ -283,6 +313,9 @@ export default function Dashboard({
               <span className="text-sm text-slate-600">Saídas</span>
             </div>
           </div>
+          <p className="text-[11px] text-slate-400 text-center mt-2">
+            Do mês atual em diante, as saídas incluem as faturas de cartão a vencer em cada mês.
+          </p>
         </div>
 
         {/* Gráfico de Setores */}

@@ -148,3 +148,32 @@ export const cardAlerts = (
   const ordem = { atrasada: 0, vencimento: 1, fechamento: 2 };
   return avisos.sort((a, b) => (ordem[a.tipo] - ordem[b.tipo]) || (a.dias - b.dias));
 };
+
+// Quantos meses vão de 'YYYY-MM' a 'YYYY-MM' (pode ser negativo)
+const mesesEntre = (de, ate) => {
+  const [y1, m1] = de.split('-').map(Number);
+  const [y2, m2] = ate.split('-').map(Number);
+  return (y2 * 12 + m2) - (y1 * 12 + m1);
+};
+
+/**
+ * O que falta pagar das faturas de cartão em cada mês de vencimento, do mês atual até
+ * `ateYM`. Devolve Map 'YYYY-MM' -> valor. Usado para as Saídas do Painel nos meses
+ * atual e futuros, onde o pagamento da fatura ainda não foi lançado.
+ *
+ * - Meses passados ficam de fora: neles vale o que foi pago de fato (o lançamento de
+ *   pagamento já está nas Saídas, pela data).
+ * - Não conta nada duas vezes: o valor é o que FALTA (total − pagamentos). Um pagamento já
+ *   lançado conta nas Saídas pela data dele e sai deste valor.
+ * - Fatura vencida e não paga entra no mês atual, igual à projeção de faturas.
+ */
+export const invoicesDueByMonth = (transactions, cards, ateYM) => {
+  const mapa = new Map();
+  const atual = currentMonthISO();
+  const n = mesesEntre(atual, ateYM) + 1;
+  if (cards.length === 0 || n < 1) return mapa;
+  forecastByDueMonth(transactions, cards, n).forEach(b => {
+    if (b.total > CENTAVO) mapa.set(b.ym, b.total);
+  });
+  return mapa;
+};
