@@ -19,10 +19,14 @@ import { TYPES, CATEGORIES } from '../constants';
 const AI_MODE = import.meta.env.VITE_AI_MODE || 'proxy';
 const localApiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
 
-// Modelos em ordem de preferência: se um for descontinuado (404), tenta o seguinte.
-// Só é usada no modo 'direct'; no modo 'proxy' quem escolhe o modelo é a Cloud Function.
-// ATENÇÃO: espelha a lista de functions/index.js. Ao mudar lá, mude aqui também.
-const MODELS = ['gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-flash-latest'];
+// Modelos e nível de raciocínio por tarefa — só usados no modo 'direct'. No modo 'proxy'
+// quem escolhe é a Cloud Function (functions/aiConfig.js). Ao mudar lá, confira aqui.
+// 'extract' (preenchimento) usa o Flash-Lite com raciocínio mínimo: é o que deixa a
+// Mágica rápida. 'insights' (dicas do mês) aceita um pouco mais de análise.
+const TASKS = {
+  extract: { models: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash'], thinking: 'minimal' },
+  insights: { models: ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'], thinking: 'low' }
+};
 const geminiUrl = (model) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${localApiKey}`;
 
 if (AI_MODE === 'direct' && import.meta.env.PROD) {
@@ -57,17 +61,22 @@ const fetchWithRetry = async (url, options, maxRetries = 4) => {
 };
 
 // Modo 'direct': tenta os modelos na ordem definida; em 404 (descontinuado), passa ao próximo
-const callGeminiDirect = async (payload) => {
+const callGeminiDirect = async (payload, task) => {
   if (!localApiKey) {
     throw new Error('Chave da IA não configurada. Crie um arquivo .env com VITE_GEMINI_API_KEY.');
   }
+  const { models, thinking } = TASKS[task] || TASKS.insights;
+  const body = {
+    ...payload,
+    generationConfig: { ...(payload.generationConfig || {}), thinkingConfig: { thinkingLevel: thinking } }
+  };
   const options = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
+    body: JSON.stringify(body)
   };
   let lastError;
-  for (const model of MODELS) {
+  for (const model of models) {
     try {
       return await fetchWithRetry(geminiUrl(model), options);
     } catch (error) {
@@ -79,10 +88,10 @@ const callGeminiDirect = async (payload) => {
 };
 
 // Modo 'proxy': a Cloud Function recebe o payload, adiciona a chave e devolve a resposta
-const callGeminiProxy = async (payload) => {
+const callGeminiProxy = async (payload, task) => {
   try {
     const fn = httpsCallable(functions, 'callGemini');
-    const result = await fn({ payload });
+    const result = await fn({ payload, task });
     return result.data;
   } catch (error) {
     if (error.code === 'functions/not-found' || error.code === 'functions/internal') {
@@ -96,8 +105,27 @@ const callGeminiProxy = async (payload) => {
   }
 };
 
-const callGemini = (payload) =>
-  AI_MODE === 'direct' ? callGeminiDirect(payload) : callGeminiProxy(payload);
+const callGemini = (payload, task) =>
+  AI_MODE === 'direct' ? callGeminiDirect(payload, task) : callGeminiProxy(payload, task);
+
+// --- Aquecimento ---
+// A Cloud Function "dorme" quando fica sem uso, e acordá-la leva alguns segundos.
+// Chamamos isto quando a pessoa começa a digitar no Preenchimento Inteligente: enquanto
+// ela escreve, a função acorda, e o clique em "Mágica" já encontra tudo pronto.
+// Não chama a IA nem conta no limite diário. No máximo uma vez a cada 4 minutos.
+let ultimoAquecimento = 0;
+const INTERVALO_AQUECIMENTO = 4 * 60 * 1000;
+
+export const warmupAI = () => {
+  if (AI_MODE === 'direct') return;
+  const agora = Date.now();
+  if (agora - ultimoAquecimento < INTERVALO_AQUECIMENTO) return;
+  ultimoAquecimento = agora;
+  httpsCallable(functions, 'callGemini')({ warmup: true }).catch(() => {
+    // Falhou (sem internet, função fora do ar): libera para tentar de novo depois
+    ultimoAquecimento = 0;
+  });
+};
 
 export const generateInsights = async ({ incomes, expenses, summary }) => {
   const prompt = `Você é um consultor financeiro. Analise este resumo financeiro de um mês:
@@ -112,7 +140,7 @@ export const generateInsights = async ({ incomes, expenses, summary }) => {
     contents: [{ parts: [{ text: prompt }] }],
     systemInstruction: { parts: [{ text: "Seja conciso, prestativo e evite jargões complexos." }] }
   };
-  const data = await callGemini(payload);
+  const data = await callGemini(payload, 'insights');
   return data.candidates?.[0]?.content?.parts?.[0]?.text || null;
 };
 
@@ -140,7 +168,7 @@ export const smartFillTransaction = async (text, categories = CATEGORIES) => {
     }
   };
 
-  const data = await callGemini(payload);
+  const data = await callGemini(payload, 'extract');
 
   const jsonText = data.candidates?.[0]?.content?.parts?.[0]?.text;
   return jsonText ? JSON.parse(jsonText) : null;

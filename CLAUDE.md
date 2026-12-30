@@ -200,6 +200,24 @@ todas as telas alteradas com dados de exemplo (feito fora do repositório).
 4. Transferir entre contas → total não muda; Entradas/Saídas do Painel não mudam.
 5. Baixar backup, restaurar o mesmo arquivo → nada duplica.
 
+## IA mais rápida — 30/12/2026
+
+A "Mágica" estava lenta porque usava o Gemini 3.5 Flash, que raciocina no nível MÉDIO por
+padrão, para uma tarefa de extração simples. Agora o navegador manda `task` ('extract' ou
+'insights') e o **servidor** escolhe modelo e nível de raciocínio em `functions/aiConfig.js`:
+- `extract` (preenchimento): `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` → `gemini-3.5-flash`, raciocínio `minimal`.
+- `insights` (dicas do mês): `gemini-3.5-flash` → flash-lites, raciocínio `low`.
+- Sem `task` (site antigo em cache) = insights. O navegador nunca escolhe o modelo.
+- Se um modelo recusar `thinkingConfig` (400), tenta de novo sem ele; 404 passa ao próximo.
+
+Outras mudanças na função: 512 MiB (mais CPU, acorda mais rápido); allowlist com cache de 10
+min por instância (só o "sim"); limite diário conferido em paralelo com a IA; chamada
+`{ warmup: true }` que acorda a função sem chamar a IA nem contar no limite — o app dispara
+ao focar/digitar no Preenchimento Inteligente (`warmupAI()`, no máximo a cada 4 min). Logs
+em JSON com `fria`, `modelo`, `msIA`, `msTotal`: ver com `firebase functions:log`.
+
+Testes: `functions/__tests__/aiConfig.test.mjs` (o `firebase.json` não envia `__tests__`).
+
 ## Ideias ainda não implementadas
 
 Push de verdade (exige Cloud Messaging + função agendada; o projeto já está no Blaze — o

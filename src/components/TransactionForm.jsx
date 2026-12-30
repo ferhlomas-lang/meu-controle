@@ -3,7 +3,7 @@ import { PlusCircle, Sparkles, Loader2, CreditCard, Settings2, Undo2 } from 'luc
 import { TYPES, CATEGORIES, PAYMENT_METHODS } from '../constants';
 import { todayISO, formatMonthYear } from '../utils/format';
 import { invoiceMonthForCard, addMonthsToYM } from '../utils/invoice';
-import { smartFillTransaction } from '../services/gemini';
+import { smartFillTransaction, warmupAI } from '../services/gemini';
 import CategoryManagerModal from './CategoryManagerModal';
 import { PaymentTargetSelect } from './AccountPicker';
 import { accountIdFromTarget } from '../utils/paymentTarget';
@@ -216,7 +216,8 @@ export default function TransactionForm({
           <input
             type="text"
             value={smartInput}
-            onChange={(e) => setSmartInput(e.target.value)}
+            onFocus={warmupAI}
+            onChange={(e) => { setSmartInput(e.target.value); warmupAI(); }}
             placeholder="Ex: Gastei 250 no Supermercado hoje... ou Paguei a internet 150"
             className="flex-1 p-3 bg-white border border-emerald-200 rounded-xl outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
             onKeyDown={(e) => e.key === 'Enter' && handleSmartFill()}
